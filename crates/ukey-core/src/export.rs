@@ -190,6 +190,41 @@ fn blur(buf: &mut [f32], w: usize, h: usize, r: usize) {
     }
 }
 
+/// Альфа-покрытие элементов в буфере `w×h`; `to_buf` переводит мир в пиксели буфера.
+fn accumulate_alpha<'a, 'b: 'a>(buf: &mut [f32], w: u32, h: u32, items: impl Iterator<Item = &'a DrawItem<'b>>, sprites: &SpriteLib, to_buf: Affine2) {
+    let buf_to_world = to_buf.inverse();
+    for item in items {
+        let Some(img) = sprites.get(item.sprite) else { continue };
+        let m = to_buf * item.world;
+        if m.matrix2.determinant().abs() < 1e-8 {
+            continue;
+        }
+        let inv = m.inverse();
+        let corners = quad_corners(m, Vec2::new(img.width() as f32, img.height() as f32));
+        let a = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
+        let b = corners
+            .iter()
+            .fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c))
+            .ceil()
+            .min(Vec2::new(w as f32, h as f32));
+        for y in a.y as u32..b.y as u32 {
+            for x in a.x as u32..b.x as u32 {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let src = inv.transform_point2(p);
+                let mut s = sample_alpha(img, src.x, src.y) * item.color.alpha;
+                if s <= 0.0 {
+                    continue;
+                }
+                if !item.masks.is_empty() {
+                    s *= crate::effects::mask_factor(&item.masks, buf_to_world.transform_point2(p));
+                }
+                let d = &mut buf[(y * w + x) as usize];
+                *d = s + *d * (1.0 - s);
+            }
+        }
+    }
+}
+
 /// Рисует силуэт тени. `clip` — размер кадра: всё, что дальше от него, чем размытие, не считается.
 pub fn render_shadow(items: &[DrawItem<'_>], layer: &ShadowLayer, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<ShadowImage> {
     let scale = view.matrix2.determinant().abs().sqrt();
@@ -226,39 +261,16 @@ pub fn render_shadow(items: &[DrawItem<'_>], layer: &ShadowLayer, sprites: &Spri
 
     let mut alpha = vec![0.0f32; (w * h) as usize];
     let to_buf = Affine2::from_translation(-lo) * view_s;
-    let buf_to_world = to_buf.inverse();
-    for &i in &layer.members {
-        let item = &items[i];
-        let Some(img) = sprites.get(item.sprite) else { continue };
-        let m = to_buf * item.world;
-        if m.matrix2.determinant().abs() < 1e-8 {
-            continue;
-        }
-        let inv = m.inverse();
-        let corners = quad_corners(m, Vec2::new(img.width() as f32, img.height() as f32));
-        let a = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
-        let b = corners
-            .iter()
-            .fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c))
-            .ceil()
-            .min(Vec2::new(w as f32, h as f32));
-        for y in a.y as u32..b.y as u32 {
-            for x in a.x as u32..b.x as u32 {
-                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let src = inv.transform_point2(p);
-                let mut s = sample_alpha(img, src.x, src.y) * item.color.alpha;
-                if s <= 0.0 {
-                    continue;
-                }
-                if !item.masks.is_empty() {
-                    s *= crate::effects::mask_factor(&item.masks, buf_to_world.transform_point2(p));
-                }
-                let d = &mut alpha[(y * w + x) as usize];
-                *d = s + *d * (1.0 - s);
-            }
+    accumulate_alpha(&mut alpha, w, h, layer.members.iter().map(|&i| &items[i]), sprites, to_buf);
+    blur(&mut alpha, w as usize, h as usize, r);
+    if sh.clip {
+        // только поверх нарисованного ниже: умножаем на покрытие предыдущих элементов (без сдвига)
+        let mut below = vec![0.0f32; (w * h) as usize];
+        accumulate_alpha(&mut below, w, h, items[..layer.before].iter(), sprites, Affine2::from_translation(-lo) * view);
+        for (a, b) in alpha.iter_mut().zip(&below) {
+            *a *= b;
         }
     }
-    blur(&mut alpha, w as usize, h as usize, r);
     Some(ShadowImage { x: lo.x as i32, y: lo.y as i32, w, h, alpha })
 }
 
@@ -491,7 +503,7 @@ mod tests {
         let id = rig.add_part("box", Some("box".into()), Vec2::ZERO, Some(group));
         rig.parts[id].base.pos = Vec2::ZERO;
         rig.parts[group].effect.shadow =
-            DropShadow { on: true, color: [0, 0, 255], opacity: 1.0, angle: 0.0, distance: 4.0, blur: 0.0 };
+            DropShadow { on: true, color: [0, 0, 255], opacity: 1.0, angle: 0.0, distance: 4.0, blur: 0.0, ..Default::default() };
         let mut lib = SpriteLib::new();
         lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
 
@@ -516,5 +528,36 @@ mod tests {
         rig.states.push(State::new("s", 1));
         let (min, max) = state_bounds(&rig, Some(0), 1, &lib).unwrap();
         assert!(max.x >= 4.0 + 4.0 + 6.0 - 0.5 && min.x <= -6.0 + 4.0 + 0.5, "{min} {max}");
+    }
+
+    #[test]
+    fn shadow_children_and_clip() {
+        let mut rig = Rig::default();
+        let body = rig.add_part("body", Some("body".into()), Vec2::ZERO, None);
+        let arm = rig.add_part("arm", Some("arm".into()), Vec2::ZERO, Some(body));
+        rig.parts[body].base.pos = Vec2::ZERO;
+        rig.parts[arm].base.pos = Vec2::ZERO;
+        rig.parts[arm].z = 1;
+        let mut lib = SpriteLib::new();
+        lib.insert("body".into(), RgbaImage::from_pixel(8, 4, Rgba([255, 255, 255, 255])));
+        lib.insert("arm".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
+        let shadow = DropShadow { on: true, color: [0, 0, 0], opacity: 1.0, angle: 0.0, distance: 4.0, blur: 0.0, ..Default::default() };
+
+        // без дочерних: силуэт только из самого тела
+        rig.parts[body].effect.shadow = DropShadow { children: false, ..shadow };
+        let items = rig.evaluate(None, 0.0);
+        assert_eq!(shadow_layers(&items)[0].members.len(), 1);
+        rig.parts[body].effect.shadow.on = false;
+
+        // тень руки поверх тела видна, за его краем — нет
+        rig.parts[arm].effect.shadow = DropShadow { clip: true, ..shadow };
+        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4);
+        assert_eq!(img.get_pixel(5, 1).0, [0, 0, 0, 255]);
+        rig.parts[arm].base.pos.x = 4.0;
+        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4);
+        assert_eq!(img.get_pixel(9, 1)[3], 0);
+        rig.parts[arm].effect.shadow.clip = false;
+        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4);
+        assert_eq!(img.get_pixel(9, 1)[3], 255);
     }
 }

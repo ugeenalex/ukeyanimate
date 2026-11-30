@@ -193,8 +193,11 @@ impl Viewport {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             k.to_bits().hash(&mut h);
             let sh = layer.shadow;
-            (sh.color, sh.opacity.to_bits(), sh.angle.to_bits(), sh.distance.to_bits(), sh.blur.to_bits()).hash(&mut h);
-            for &i in &layer.members {
+            (sh.color, sh.opacity.to_bits(), sh.angle.to_bits(), sh.distance.to_bits(), sh.blur.to_bits(), sh.children, sh.clip).hash(&mut h);
+            // с обрезкой тень зависит и от всего, что нарисовано под ней
+            let below = if sh.clip { 0..layer.before } else { 0..0 };
+            for i in layer.members.iter().copied().chain(below.clone()) {
+                i.hash(&mut h);
                 let it = &items[i];
                 it.sprite.hash(&mut h);
                 it.world.to_cols_array().map(f32::to_bits).hash(&mut h);
@@ -205,7 +208,7 @@ impl Viewport {
             }
             let key = h.finish();
             if self.shadows.get(&layer.owner).is_none_or(|t| t.key != key) {
-                let lib = tex.cpu_lib(dir, layer.members.iter().map(|&i| items[i].sprite));
+                let lib = tex.cpu_lib(dir, layer.members.iter().copied().chain(below).map(|i| items[i].sprite));
                 let view = Affine2::from_scale(Vec2::splat(k));
                 let entry = match render_shadow(items, layer, lib, view, None) {
                     Some(img) => {

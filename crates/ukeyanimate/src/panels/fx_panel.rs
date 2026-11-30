@@ -210,6 +210,25 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                     changed = true;
                 }
             });
+            let has_sprite = doc.project.rig.parts[id].sprite.is_some();
+            row(ui, "Дочерние", |ui| {
+                let mut v = e.shadow.children || !has_sprite;
+                let r = ui.add_enabled(has_sprite, egui::Checkbox::new(&mut v, "тоже отбрасывают"))
+                    .on_hover_text("Выключите, чтобы тень была только от самого слоя. У папки тень всегда от содержимого");
+                if r.changed() {
+                    doc.checkpoint();
+                    e.shadow.children = v;
+                    changed = true;
+                }
+            });
+            row(ui, "Обрезка", |ui| {
+                let r = ui.checkbox(&mut e.shadow.clip, "по слоям ниже")
+                    .on_hover_text("Тень видна только поверх того, что нарисовано под ней (ниже по Z), за краем — пропадает");
+                if r.changed() {
+                    doc.checkpoint();
+                    changed = true;
+                }
+            });
             for (name, v, hi) in [("Расстояние", &mut e.shadow.distance, 100.0), ("Размытие", &mut e.shadow.blur, 50.0)] {
                 row(ui, name, |ui| {
                     ui.spacing_mut().slider_width = slider_w;

@@ -372,20 +372,25 @@ impl Rig {
             let color = ColorXform::then_parent(&self.effect_of(id, state, frame).xform(), &parent_color);
             let g = part.effect.gradient;
             let own = g.on.then(|| Mask { world_to_local: world.inverse(), from: g.from, to: g.to });
-            if part.effect.shadow.on {
-                shadows.push(ShadowOwner { part: id, shadow: part.effect.shadow });
-            }
             let sprite = self.sprite_of(id, state);
+            let sh = part.effect.shadow;
+            let own_shadow = sh.on.then_some(ShadowOwner { part: id, shadow: sh });
             if let Some(sprite) = sprite.filter(|_| color.alpha > 0.0) {
                 let mut item_masks = masks.clone();
                 item_masks.extend(own);
                 let order = out.len();
-                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, shadows: shadows.clone() };
+                let mut item_shadows = shadows.clone();
+                item_shadows.extend(own_shadow);
+                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, shadows: item_shadows };
                 out.push((self.z_of(id, state), order, item));
             }
             // детям маска передаётся, если это группа или так задано
             if g.affect_children || sprite.is_none() {
                 masks.extend(own);
+            }
+            // тень — от детей тоже, если так задано; у группы без этого тени не было бы
+            if sh.children || sprite.is_none() {
+                shadows.extend(own_shadow);
             }
             stack.extend(part.children.iter().rev().map(|c| Visit { id: *c, world, color, masks: masks.clone(), shadows: shadows.clone() }));
         }

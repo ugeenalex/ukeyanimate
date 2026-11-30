@@ -39,11 +39,15 @@ pub struct DropShadow {
     pub distance: f32,
     /// Размытие в пикселях (≈ 2σ гауссова размытия), 0 — резкая тень.
     pub blur: f32,
+    /// Дочерние части тоже отбрасывают тень. У группы — всегда.
+    pub children: bool,
+    /// Тень видна только поверх того, что нарисовано под ней (ниже по z).
+    pub clip: bool,
 }
 
 impl Default for DropShadow {
     fn default() -> Self {
-        Self { on: false, color: [0, 0, 0], opacity: 0.5, angle: std::f32::consts::FRAC_PI_4, distance: 6.0, blur: 6.0 }
+        Self { on: false, color: [0, 0, 0], opacity: 0.5, angle: std::f32::consts::FRAC_PI_4, distance: 6.0, blur: 6.0, children: true, clip: false }
     }
 }
 
