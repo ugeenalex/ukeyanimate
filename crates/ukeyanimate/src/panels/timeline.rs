@@ -1,19 +1,31 @@
+//! Таймлайн в духе Animate: слева слои, справа сетка кадров с ключами.
+//! Кадры в интерфейсе нумеруются с 1, внутри — с 0.
+
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use ukey_core::{Easing, PartId};
 
+use super::layer_row::{self, RowAction, RowOptions};
 use super::viewport::Onion;
 use crate::document::{Document, MAX_FRAME};
 use crate::icons;
+use crate::theme;
+use crate::widgets;
 
-const NAME_W: f32 = 150.0;
-const ROW_H: f32 = 20.0;
-const RULER_H: f32 = 24.0;
+const NAME_W: f32 = 290.0;
+const RULER_H: f32 = 28.0;
+const HSCROLL_H: f32 = 10.0;
 /// Сколько пустых кадров показывать за последним используемым.
-const TAIL: u32 = 30;
+const TAIL: u32 = 60;
 
 const END_COLOR: Color32 = Color32::from_rgb(90, 160, 255);
 const ONION_BEFORE: Color32 = Color32::from_rgb(90, 140, 255);
 const ONION_AFTER: Color32 = Color32::from_rgb(80, 210, 140);
+const PLAYHEAD: Color32 = Color32::from_rgb(235, 72, 60);
+const GRID_BG: Color32 = Color32::from_rgb(29, 30, 33);
+const GRID_BAND: Color32 = Color32::from_rgb(35, 36, 40);
+const GRID_LINE: Color32 = Color32::from_rgb(24, 25, 27);
+const TWEEN: Color32 = Color32::from_rgb(38, 120, 108);
+const KEY_CELL: Color32 = Color32::from_rgb(120, 122, 128);
 
 /// Что тащим по таймлайну.
 #[derive(Clone, Copy)]
@@ -24,46 +36,118 @@ enum Drag {
     End,
     OnionBefore,
     OnionAfter,
+    Scrollbar { grab: f32 },
 }
 
-#[derive(Default)]
 pub struct Timeline {
     frame_w: f32,
+    scroll_x: f32,
     drag: Option<Drag>,
     /// Ключ, для которого открыто контекстное меню.
     menu_key: Option<(PartId, u32)>,
 }
 
+impl Default for Timeline {
+    fn default() -> Self {
+        Self { frame_w: 16.0, scroll_x: 0.0, drag: None, menu_key: None }
+    }
+}
+
+/// Геометрия сетки: экранная X кадра с учётом прокрутки.
+#[derive(Clone, Copy)]
+struct Geo {
+    left: f32,
+    fw: f32,
+    scroll: f32,
+}
+
+impl Geo {
+    fn x(&self, f: i64) -> f32 {
+        self.left + f as f32 * self.fw - self.scroll
+    }
+    fn frame_at(&self, x: f32) -> u32 {
+        (((x - self.left + self.scroll) / self.fw).floor().max(0.0) as u32).min(MAX_FRAME)
+    }
+    /// Ближайшая граница между кадрами.
+    fn edge_at(&self, x: f32) -> u32 {
+        ((x - self.left + self.scroll) / self.fw).round().max(0.0) as u32
+    }
+}
+
 impl Timeline {
     pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) {
-        if self.frame_w == 0.0 {
-            self.frame_w = 16.0;
-        }
         self.toolbar(ui, doc, onion);
-        ui.separator();
+        ui.add_space(2.0);
 
         let Some(si) = doc.state else {
             ui.centered_and_justified(|ui| {
-                ui.label("Эталон — базовая поза персонажа. Выберите или создайте состояние, чтобы анимировать.");
+                ui.label(egui::RichText::new("Эталон — базовая поза персонажа. Выберите или создайте состояние, чтобы анимировать.").color(theme::TEXT_WEAK));
             });
             return;
         };
 
         let rows = doc.project.rig.walk_tree();
-        let state = &doc.project.rig.states[si];
-        let used = state.length.max(state.last_key_frame().map_or(0, |f| f + 1)).max(doc.frame + 1);
-        let fit = ((ui.available_width() - NAME_W) / self.frame_w).max(0.0) as u32;
-        let visible = (used + TAIL).max(fit).min(MAX_FRAME);
-        let content = Vec2::new(NAME_W + visible as f32 * self.frame_w, RULER_H + rows.len().max(1) as f32 * ROW_H);
+        let st = &doc.project.rig.states[si];
+        let used = st.length.max(st.last_key_frame().map_or(0, |f| f + 1)).max(doc.frame + 1);
 
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(content, Sense::click_and_drag());
-            self.body(ui, rect, &resp, doc, si, &rows, visible, onion);
+        // шапка: «Слои» слева, линейка справа
+        let opts = RowOptions { indent: false, lock: true, reparent: false };
+        let mut acts: Vec<RowAction> = Vec::new();
+        let (top, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), RULER_H), Sense::hover());
+        let header_rect = Rect::from_min_size(top.min, Vec2::new(NAME_W, RULER_H));
+        let ruler = Rect::from_min_max(Pos2::new(top.left() + NAME_W, top.top()), top.max);
+        {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(header_rect));
+            layer_row::header(&mut child, doc, "Слои", opts, &mut acts);
+        }
+
+        let grid_w = ruler.width();
+        let visible = (used + TAIL).max((grid_w / self.frame_w) as u32 + 1).min(MAX_FRAME);
+        let max_scroll = (visible as f32 * self.frame_w - grid_w).max(0.0);
+        self.follow_playhead(doc, grid_w);
+        self.scroll_x = self.scroll_x.clamp(0.0, max_scroll);
+        let geo = Geo { left: ruler.left(), fw: self.frame_w, scroll: self.scroll_x };
+
+        let ruler_resp = ui.interact(ruler, ui.scope_id().with("tl-ruler"), Sense::click_and_drag());
+        self.draw_ruler(ui, ruler, geo, doc, onion);
+
+        // тело: слои + сетка, общая вертикальная прокрутка
+        // высота от фактического низа панели: available_height у изменяемой панели «растягивается»
+        let body_h = (ui.clip_rect().bottom() - ui.cursor().top() - HSCROLL_H - 8.0).max(40.0);
+        let mut grid_info: Option<(Rect, egui::Response)> = None;
+        egui::ScrollArea::vertical().id_salt("tl-body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
+            let h = rows.len().max(1) as f32 * theme::LAYER_H;
+            let (content, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+            let names = Rect::from_min_size(content.min, Vec2::new(NAME_W, h));
+            let grid = Rect::from_min_max(Pos2::new(content.left() + NAME_W, content.top()), content.max);
+            {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(names));
+                child.spacing_mut().item_spacing.y = 0.0;
+                for (id, _) in &rows {
+                    layer_row::row(&mut child, doc, *id, 0, theme::LAYER_H, opts, &mut acts);
+                }
+            }
+            let resp = ui.interact(grid, ui.scope_id().with("tl-grid"), Sense::click_and_drag());
+            grid_info = Some((grid, resp));
         });
+        let Some((grid, grid_resp)) = grid_info else { return };
+
+        // горизонтальная полоса прокрутки под сеткой
+        let (bar_row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HSCROLL_H), Sense::hover());
+        let track = Rect::from_min_max(Pos2::new(bar_row.left() + NAME_W, bar_row.top() + 2.0), Pos2::new(bar_row.right(), bar_row.bottom()));
+        self.scrollbar(ui, track, visible as f32 * self.frame_w, grid_w, max_scroll);
+
+        let hovered_key = self.draw_grid(ui, grid, &grid_resp, geo, doc, si, &rows);
+        self.draw_playhead_line(ui, grid.union(ruler), geo, doc, ruler);
+
+        self.wheel(ui, ruler.union(grid), &ruler_resp, &grid_resp, max_scroll);
+        self.interact(ui, geo, ruler, &ruler_resp, grid, &grid_resp, doc, si, &rows, hovered_key, onion);
+        layer_row::apply(ui, doc, acts);
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) {
         ui.horizontal(|ui| {
+            ui.set_min_height(34.0);
             let has_state = doc.state.is_some();
             ui.add_enabled_ui(has_state, |ui| {
                 if icons::button(ui, icons::FIRST, "В начало (Home)").clicked() {
@@ -82,208 +166,309 @@ impl Timeline {
                 if icons::button(ui, icons::LAST, "К концу анимации (End)").clicked() {
                     doc.frame = doc.length().saturating_sub(1);
                 }
-                ui.add(egui::DragValue::new(&mut doc.frame).range(0..=MAX_FRAME).prefix("кадр "));
+                if let Some(si) = doc.state {
+                    let mut looped = doc.project.rig.states[si].looped;
+                    if icons::toggle(ui, &mut looped, icons::LOOP, "Зациклить воспроизведение").clicked() {
+                        doc.checkpoint();
+                        doc.project.rig.states[si].looped = looped;
+                    }
+                }
             });
 
             ui.separator();
-            if let Some(si) = doc.state {
-                let st = &doc.project.rig.states[si];
-                ui.label(format!("кадров: {}", st.length))
-                    .on_hover_text("Конец задаёт синий маркер на линейке. Двойной клик по нему — к последнему ключу");
-                let mut looped = st.looped;
-                if ui.checkbox(&mut looped, "цикл").changed() {
-                    doc.checkpoint();
-                    doc.project.rig.states[si].looped = looped;
-                }
-            }
-            ui.add(egui::DragValue::new(&mut doc.project.fps).range(1..=120).suffix(" fps"));
-
-            ui.separator();
             icons::toggle(ui, &mut onion.enabled, icons::ONION, "Onion skin (O). Скобки на линейке задают диапазон");
-
-            ui.separator();
-            let can_key = doc.state.is_some() && doc.selected.is_some();
-            if icons::enabled_button(ui, can_key, icons::KEY, "Ключ на выбранную часть (K)").clicked() {
+            let can_key = doc.state.is_some() && !doc.selection.is_empty();
+            if icons::enabled_button(ui, can_key, icons::KEY, "Ключ на выделенные слои (K)").clicked() {
                 add_key(doc);
             }
 
+            ui.separator();
+            ui.add_enabled_ui(has_state, |ui| {
+                // кадры в интерфейсе — с 1
+                let mut shown = doc.frame + 1;
+                if widgets::int(ui, &mut shown, "", "", 1..=MAX_FRAME + 1, 56.0).on_hover_text("Текущий кадр").changed() {
+                    doc.frame = shown - 1;
+                    doc.playing = false;
+                }
+            });
+            widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, 76.0).on_hover_text("Кадров в секунду");
+            let secs = doc.frame as f32 / doc.project.fps.max(1) as f32;
+            ui.label(egui::RichText::new(format!("{secs:.2} s")).monospace().color(theme::TEXT_WEAK));
+            if let Some(st) = doc.current_state() {
+                ui.label(egui::RichText::new(format!("· {} кадр.", st.length)).color(theme::TEXT_WEAK))
+                    .on_hover_text("Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу");
+            }
+
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(egui::Slider::new(&mut self.frame_w, 6.0..=40.0).show_value(false).text("масштаб"));
+                ui.spacing_mut().slider_width = 110.0;
+                ui.add(egui::Slider::new(&mut self.frame_w, 6.0..=40.0).show_value(false)).on_hover_text("Масштаб кадров (Ctrl+колесо)");
             });
         });
     }
 
-    fn frame_at(&self, rect: Rect, x: f32) -> u32 {
-        (((x - rect.left() - NAME_W) / self.frame_w).floor().max(0.0) as u32).min(MAX_FRAME)
+    fn follow_playhead(&mut self, doc: &Document, grid_w: f32) {
+        if !doc.playing && !matches!(self.drag, Some(Drag::Scrub)) {
+            return;
+        }
+        let x = doc.frame as f32 * self.frame_w;
+        if x < self.scroll_x {
+            self.scroll_x = x;
+        } else if x + self.frame_w > self.scroll_x + grid_w {
+            self.scroll_x = x + self.frame_w - grid_w;
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn body(&mut self, ui: &mut egui::Ui, rect: Rect, resp: &egui::Response, doc: &mut Document, si: usize, rows: &[(PartId, usize)], visible: u32, onion: &mut Onion) {
-        let painter = ui.painter_at(rect);
-        let visuals = ui.visuals().clone();
-        let state = &doc.project.rig.states[si];
-        let len = state.length;
-        let fw = self.frame_w;
-        let x_of = |f: i64| rect.left() + NAME_W + f as f32 * fw;
-
-        // линейка
-        let ruler = Rect::from_min_size(rect.min, Vec2::new(rect.width(), RULER_H));
-        painter.rect_filled(ruler, 0.0, visuals.extreme_bg_color);
-        let label_every = if fw < 10.0 { 10 } else { 5 };
-        for f in 0..=visible {
-            let x = x_of(f as i64);
-            let major = f % label_every == 0;
-            let h = if major { 8.0 } else { 4.0 };
-            painter.line_segment([Pos2::new(x, ruler.bottom() - h), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, Color32::from_gray(100)));
-            if major && f < visible {
-                painter.text(Pos2::new(x + 2.0, ruler.top() + 2.0), egui::Align2::LEFT_TOP, f.to_string(), egui::FontId::monospace(10.0), Color32::from_gray(160));
+    fn draw_ruler(&self, ui: &egui::Ui, ruler: Rect, g: Geo, doc: &Document, onion: &Onion) {
+        let painter = ui.painter_at(ruler);
+        painter.rect_filled(ruler, 0.0, theme::PANEL);
+        painter.line_segment([ruler.left_bottom(), ruler.right_bottom()], Stroke::new(1.0, theme::SEPARATOR));
+        let len = doc.length() as i64;
+        let (first, last) = (g.frame_at(ruler.left()) as i64, g.frame_at(ruler.right()) as i64 + 1);
+        let label_every = if g.fw < 10.0 { 10 } else { 5 };
+        for f in first..=last {
+            let x = g.x(f);
+            // метки как в Animate: 1, 5, 10, 15…
+            let n = f + 1;
+            let major = n % label_every == 0;
+            let h = if major { 7.0 } else { 4.0 };
+            painter.line_segment([Pos2::new(x, ruler.bottom() - h), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, Color32::from_gray(90)));
+            if major || f == 0 {
+                painter.text(Pos2::new(x + g.fw * 0.5, ruler.center().y - 2.0), egui::Align2::CENTER_CENTER, n.to_string(), egui::FontId::monospace(11.0), theme::TEXT_WEAK);
             }
         }
 
-        // строки частей
-        // в момент начала драга смотрим на точку нажатия, а не на позицию после порога
+        // скобки onion skin вокруг бегунка
+        if onion.enabled {
+            let (ob, oa) = (doc.frame as i64 - onion.before as i64, doc.frame as i64 + onion.after as i64 + 1);
+            let span = Rect::from_min_max(Pos2::new(g.x(ob.max(0)), ruler.top() + 2.0), Pos2::new(g.x(oa), ruler.bottom() - 2.0));
+            painter.rect_filled(span, 2.0, Color32::from_rgba_unmultiplied(80, 160, 200, 28));
+            if ob >= 0 {
+                bracket(&painter, g.x(ob), ruler, true, ONION_BEFORE);
+            }
+            bracket(&painter, g.x(oa), ruler, false, ONION_AFTER);
+        }
+
+        // маркер конца анимации
+        let ex = g.x(len);
+        let flag = vec![Pos2::new(ex - 9.0, ruler.top() + 2.0), Pos2::new(ex, ruler.top() + 2.0), Pos2::new(ex, ruler.top() + 15.0), Pos2::new(ex - 9.0, ruler.top() + 11.0)];
+        painter.add(egui::Shape::convex_polygon(flag, END_COLOR, Stroke::NONE));
+        painter.line_segment([Pos2::new(ex, ruler.top() + 2.0), Pos2::new(ex, ruler.bottom())], Stroke::new(1.5, END_COLOR));
+
+        // головка бегунка
+        let px = g.x(doc.frame as i64) + g.fw * 0.5;
+        let label = (doc.frame + 1).to_string();
+        let w = (label.len() as f32 * 7.5 + 12.0).max(g.fw).max(22.0);
+        let head = Rect::from_center_size(Pos2::new(px, ruler.center().y), Vec2::new(w, RULER_H - 6.0));
+        painter.rect_filled(head, 4.0, PLAYHEAD);
+        painter.text(head.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::monospace(12.0), Color32::WHITE);
+    }
+
+    fn draw_playhead_line(&self, ui: &egui::Ui, area: Rect, g: Geo, doc: &Document, ruler: Rect) {
+        let px = g.x(doc.frame as i64) + g.fw * 0.5;
+        if px < ruler.left() || px > ruler.right() {
+            return;
+        }
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("tl-playhead"))).with_clip_rect(area);
+        p.line_segment([Pos2::new(px, ruler.bottom()), Pos2::new(px, area.bottom())], Stroke::new(1.5, PLAYHEAD));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_grid(&self, ui: &egui::Ui, grid: Rect, resp: &egui::Response, g: Geo, doc: &Document, si: usize, rows: &[(PartId, usize)]) -> Option<(PartId, u32)> {
+        let painter = ui.painter_at(grid);
+        let st = &doc.project.rig.states[si];
+        let len = st.length as i64;
+        let (first, last) = (g.frame_at(grid.left()) as i64, g.frame_at(grid.right()) as i64 + 1);
         let pointer = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()) } else { None }
             .or(resp.interact_pointer_pos())
             .or(resp.hover_pos());
-        let mut hovered_key: Option<(PartId, u32)> = None;
-        for (row, (id, depth)) in rows.iter().enumerate() {
-            let y = rect.top() + RULER_H + row as f32 * ROW_H;
-            let row_rect = Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), ROW_H));
-            let selected = doc.is_selected(*id);
-            let bg = if selected {
-                visuals.selection.bg_fill.gamma_multiply(0.5)
-            } else if row % 2 == 0 {
-                visuals.faint_bg_color
-            } else {
-                Color32::TRANSPARENT
-            };
-            painter.rect_filled(row_rect, 0.0, bg);
-            let [cr, cg, cb] = doc.project.rig.color_of(*id);
-            painter.rect_filled(Rect::from_min_size(row_rect.min, Vec2::new(3.0, ROW_H)), 0.0, Color32::from_rgb(cr, cg, cb));
+        let mut hovered = None;
 
-            painter.text(
-                Pos2::new(rect.left() + 6.0 + *depth as f32 * 10.0, y + ROW_H * 0.5),
-                egui::Align2::LEFT_CENTER,
-                &doc.project.rig.parts[*id].name,
-                egui::FontId::proportional(13.0),
-                visuals.text_color(),
-            );
+        painter.rect_filled(grid, 0.0, GRID_BG);
+        // полосы каждые 5 кадров и линии между кадрами
+        for f in first..=last {
+            let x = g.x(f);
+            if (f + 1) % 5 == 0 {
+                painter.rect_filled(Rect::from_min_max(Pos2::new(x, grid.top()), Pos2::new(x + g.fw, grid.bottom())), 0.0, GRID_BAND);
+            }
+            if g.fw >= 8.0 {
+                painter.line_segment([Pos2::new(x, grid.top()), Pos2::new(x, grid.bottom())], Stroke::new(1.0, GRID_LINE));
+            }
+        }
 
-            let Some(tracks) = state.tracks.get(*id) else { continue };
+        for (row, (id, _)) in rows.iter().enumerate() {
+            let y = grid.top() + row as f32 * theme::LAYER_H;
+            let rr = Rect::from_min_size(Pos2::new(grid.left(), y), Vec2::new(grid.width(), theme::LAYER_H));
+            if doc.is_selected(*id) {
+                painter.rect_filled(rr, 0.0, theme::SELECTION.gamma_multiply(0.45));
+            }
+            painter.line_segment([rr.left_bottom(), rr.right_bottom()], Stroke::new(1.0, theme::BG));
+
+            let Some(tracks) = st.tracks.get(*id) else { continue };
             let frames = tracks.key_frames();
-            // полоса анимации между первым и последним ключом
-            if let (Some(a), Some(b)) = (frames.first(), frames.last()) {
-                if b > a {
-                    let bar = Rect::from_min_max(
-                        Pos2::new(x_of(*a as i64) + fw * 0.5, y + 6.0),
-                        Pos2::new(x_of(*b as i64) + fw * 0.5, y + ROW_H - 6.0),
-                    );
-                    painter.rect_filled(bar, 2.0, Color32::from_rgba_unmultiplied(40, 170, 150, 70));
+            let cell = |f: i64| Rect::from_min_max(Pos2::new(g.x(f) + 1.0, y + 3.0), Pos2::new(g.x(f + 1) - 1.0, y + theme::LAYER_H - 3.0));
+
+            // анимация между ключами — заливка, как твин в Animate
+            for w in frames.windows(2) {
+                let (a, b) = (w[0] as i64, w[1] as i64);
+                if b > a + 1 && tracks.easing_at(w[0]) != Some(Easing::Step) {
+                    let r = Rect::from_min_max(cell(a + 1).min, cell(b - 1).max);
+                    painter.rect_filled(r, 0.0, TWEEN);
                 }
             }
+
             for f in frames {
                 let picked = doc.key_selection.contains(&(*id, f));
                 let shown = match self.drag {
                     Some(Drag::Keys { from, to }) if picked => (f as i64 + to as i64 - from as i64).max(0),
                     _ => f as i64,
                 };
-                let c = Pos2::new(x_of(shown) + fw * 0.5, y + ROW_H * 0.5);
-                let color = easing_color(tracks.easing_at(f).unwrap_or_default());
-                let r = if picked { 6.0 } else { 5.0 };
-                let outline = if picked { Stroke::new(2.0, Color32::WHITE) } else { Stroke::new(1.0, Color32::BLACK) };
-                let pts = vec![Pos2::new(c.x, c.y - r), Pos2::new(c.x + r, c.y), Pos2::new(c.x, c.y + r), Pos2::new(c.x - r, c.y)];
-                painter.add(egui::Shape::convex_polygon(pts, color, outline));
-                if pointer.is_some_and(|p| (p - c).length() <= r + 2.0) {
-                    hovered_key = Some((*id, f));
+                let c = cell(shown);
+                painter.rect_filled(c, 2.0, if picked { theme::ACCENT } else { KEY_CELL });
+                let r = (g.fw * 0.28).clamp(2.5, 5.0);
+                painter.circle_filled(c.center(), r, Color32::from_gray(15));
+                // цвет easing — полоска внизу ячейки
+                let e = easing_color(tracks.easing_at(f).unwrap_or_default());
+                painter.rect_filled(Rect::from_min_max(Pos2::new(c.left(), c.bottom() - 3.0), c.max), 0.0, e);
+                if pointer.is_some_and(|p| c.expand(1.0).contains(p)) {
+                    hovered = Some((*id, f));
                 }
+            }
+
+            if doc.project.rig.parts[*id].locked {
+                painter.rect_filled(rr, 0.0, Color32::from_black_alpha(50));
             }
         }
 
         // кадры за маркером конца затемнены
-        let tail = Rect::from_min_max(Pos2::new(x_of(len as i64), rect.top() + RULER_H), rect.max);
-        painter.rect_filled(tail, 0.0, Color32::from_black_alpha(80));
-        painter.line_segment([Pos2::new(rect.left() + NAME_W, rect.top()), Pos2::new(rect.left() + NAME_W, rect.bottom())], Stroke::new(1.0, Color32::from_gray(80)));
+        let tail = Rect::from_min_max(Pos2::new(g.x(len).max(grid.left()), grid.top()), grid.max);
+        painter.rect_filled(tail, 0.0, Color32::from_black_alpha(90));
+        painter.line_segment([Pos2::new(g.x(len), grid.top()), Pos2::new(g.x(len), grid.bottom())], Stroke::new(1.5, END_COLOR));
+        hovered
+    }
 
-        // маркер конца анимации (граница после последнего кадра)
-        let end_x = x_of(len as i64);
-        painter.line_segment([Pos2::new(end_x, rect.top()), Pos2::new(end_x, rect.bottom())], Stroke::new(1.5, END_COLOR));
-        let flag = vec![
-            Pos2::new(end_x - 10.0, ruler.top()),
-            Pos2::new(end_x, ruler.top()),
-            Pos2::new(end_x, ruler.top() + 14.0),
-            Pos2::new(end_x - 10.0, ruler.top() + 10.0),
-        ];
-        painter.add(egui::Shape::convex_polygon(flag, END_COLOR, Stroke::NONE));
-
-        // скобки onion skin вокруг бегунка
-        let (ob, oa) = (doc.frame as i64 - onion.before as i64, doc.frame as i64 + onion.after as i64 + 1);
-        if onion.enabled {
-            let span = Rect::from_min_max(Pos2::new(x_of(ob.max(0)), ruler.top() + 1.0), Pos2::new(x_of(oa), ruler.bottom() - 1.0));
-            painter.rect_filled(span, 2.0, Color32::from_rgba_unmultiplied(80, 160, 200, 30));
-            if ob >= 0 {
-                bracket(&painter, x_of(ob), ruler, true, ONION_BEFORE);
-            }
-            bracket(&painter, x_of(oa), ruler, false, ONION_AFTER);
+    fn scrollbar(&mut self, ui: &egui::Ui, track: Rect, total: f32, view: f32, max_scroll: f32) {
+        let painter = ui.painter_at(track);
+        painter.rect_filled(track, 4.0, theme::FIELD);
+        if max_scroll <= 0.0 {
+            return;
         }
+        let thumb_w = (view / total * track.width()).max(30.0);
+        let x = track.left() + self.scroll_x / max_scroll * (track.width() - thumb_w);
+        let thumb = Rect::from_min_size(Pos2::new(x, track.top()), Vec2::new(thumb_w, track.height()));
+        let resp = ui.interact(track, ui.scope_id().with("tl-hscroll"), Sense::click_and_drag());
+        let hot = resp.hovered() || matches!(self.drag, Some(Drag::Scrollbar { .. }));
+        painter.rect_filled(thumb, 4.0, if hot { Color32::from_gray(110) } else { Color32::from_gray(80) });
 
-        // бегунок
-        let px = x_of(doc.frame as i64) + fw * 0.5;
-        painter.line_segment([Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())], Stroke::new(1.5, Color32::from_rgb(255, 80, 80)));
-        let head = Rect::from_center_size(Pos2::new(px, ruler.center().y), Vec2::new(fw.max(20.0), RULER_H - 6.0));
-        painter.rect_filled(head, 3.0, Color32::from_rgb(230, 70, 70));
-        painter.text(head.center(), egui::Align2::CENTER_CENTER, doc.frame.to_string(), egui::FontId::monospace(11.0), Color32::WHITE);
-
-        // хиты линейки: маркер конца и скобки onion важнее прокрутки
-        let ruler_hit = |p: Pos2| -> Option<Drag> {
-            if p.y > ruler.bottom() || p.x < rect.left() + NAME_W {
-                return None;
-            }
-            let near = |x: f32| (p.x - x).abs() <= 5.0;
-            if near(end_x) {
-                Some(Drag::End)
-            } else if onion.enabled && ob >= 0 && near(x_of(ob)) {
-                Some(Drag::OnionBefore)
-            } else if onion.enabled && near(x_of(oa)) {
-                Some(Drag::OnionAfter)
-            } else {
-                None
-            }
-        };
-        if resp.hover_pos().and_then(ruler_hit).is_some() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        if resp.drag_started() {
+            let p = ui.input(|i| i.pointer.press_origin()).unwrap_or(thumb.center());
+            let grab = if thumb.contains(p) { p.x - thumb.left() } else { thumb_w * 0.5 };
+            self.drag = Some(Drag::Scrollbar { grab });
         }
-        let hit = pointer.and_then(ruler_hit);
+        if let (Some(Drag::Scrollbar { grab }), Some(p)) = (self.drag, resp.interact_pointer_pos()) {
+            let t = ((p.x - grab - track.left()) / (track.width() - thumb_w)).clamp(0.0, 1.0);
+            self.scroll_x = t * max_scroll;
+        }
+        if resp.clicked() {
+            if let Some(p) = resp.interact_pointer_pos() {
+                let t = ((p.x - thumb_w * 0.5 - track.left()) / (track.width() - thumb_w)).clamp(0.0, 1.0);
+                self.scroll_x = t * max_scroll;
+            }
+        }
+        if resp.drag_stopped() {
+            self.drag = None;
+        }
+    }
 
-        self.interact(ui, rect, resp, doc, si, rows, hovered_key, hit, onion);
+    /// Колесо: над линейкой — горизонтальная прокрутка; Shift+колесо — тоже; Ctrl+колесо — масштаб.
+    fn wheel(&mut self, ui: &egui::Ui, area: Rect, ruler: &egui::Response, grid: &egui::Response, max_scroll: f32) {
+        let Some(p) = ui.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p)) else { return };
+        let (delta, mods, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers, i.zoom_delta()));
+        // Ctrl+колесо egui превращает в zoom_delta
+        if zoom != 1.0 || (mods.command && delta.y != 0.0) {
+            let k = if zoom != 1.0 { zoom } else { (delta.y * 0.002).exp() };
+            let old = self.frame_w;
+            self.frame_w = (self.frame_w * k).clamp(6.0, 40.0);
+            // масштаб относительно курсора
+            let rel = p.x - area.left() + self.scroll_x;
+            self.scroll_x = (rel * self.frame_w / old - (p.x - area.left())).clamp(0.0, max_scroll.max(0.0) * self.frame_w / old);
+        } else if delta != egui::Vec2::ZERO && (mods.shift || delta.x != 0.0 || ruler.hovered()) {
+            let d = if delta.x != 0.0 { delta.x } else { delta.y };
+            self.scroll_x = (self.scroll_x - d).clamp(0.0, max_scroll);
+        }
+        let _ = grid;
     }
 
     #[allow(clippy::too_many_arguments)]
     fn interact(
         &mut self,
         ui: &egui::Ui,
-        rect: Rect,
-        resp: &egui::Response,
+        g: Geo,
+        ruler: Rect,
+        ruler_resp: &egui::Response,
+        grid: Rect,
+        grid_resp: &egui::Response,
         doc: &mut Document,
         si: usize,
         rows: &[(PartId, usize)],
         hovered_key: Option<(PartId, u32)>,
-        ruler_hit: Option<Drag>,
         onion: &mut Onion,
     ) {
+        let len = doc.project.rig.states[si].length as i64;
+        let (ob, oa) = (doc.frame as i64 - onion.before as i64, doc.frame as i64 + onion.after as i64 + 1);
+        let ruler_hit = |p: Pos2| -> Option<Drag> {
+            if !ruler.contains(p) {
+                return None;
+            }
+            let near = |x: f32| (p.x - x).abs() <= 5.0;
+            if near(g.x(len)) {
+                Some(Drag::End)
+            } else if onion.enabled && ob >= 0 && near(g.x(ob)) {
+                Some(Drag::OnionBefore)
+            } else if onion.enabled && near(g.x(oa)) {
+                Some(Drag::OnionAfter)
+            } else {
+                None
+            }
+        };
+        if ruler_resp.hover_pos().and_then(ruler_hit).is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        } else if hovered_key.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
         let row_of = |y: f32| {
-            let i = ((y - rect.top() - RULER_H) / ROW_H).floor();
+            let i = ((y - grid.top()) / theme::LAYER_H).floor();
             (i >= 0.0).then(|| rows.get(i as usize).map(|r| r.0)).flatten()
         };
 
-        if resp.drag_started_by(egui::PointerButton::Primary) {
-            let origin = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
-            self.drag = match (hovered_key, ruler_hit) {
-                (_, Some(Drag::End)) => {
+        // --- линейка: прокрутка, маркер конца, скобки onion ---
+        if ruler_resp.drag_started_by(egui::PointerButton::Primary) {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            self.drag = Some(match origin.and_then(ruler_hit) {
+                Some(Drag::End) => {
                     doc.checkpoint();
-                    Some(Drag::End)
+                    Drag::End
                 }
-                (_, Some(d)) => Some(d),
-                (Some((id, f)), None) => {
+                Some(d) => d,
+                None => Drag::Scrub,
+            });
+        }
+        if ruler_resp.clicked() && ruler_resp.interact_pointer_pos().and_then(ruler_hit).is_none() {
+            if let Some(p) = ruler_resp.interact_pointer_pos() {
+                doc.frame = g.frame_at(p.x);
+                doc.playing = false;
+            }
+        }
+        if ruler_resp.double_clicked() && ruler_resp.interact_pointer_pos().and_then(ruler_hit).is_some_and(|d| matches!(d, Drag::End)) {
+            if let Some(last) = doc.project.rig.states[si].last_key_frame() {
+                doc.checkpoint();
+                doc.project.rig.states[si].length = last + 1;
+            }
+        }
+
+        // --- сетка: ключи, прокрутка кадра ---
+        if grid_resp.drag_started_by(egui::PointerButton::Primary) {
+            self.drag = match hovered_key {
+                Some((id, f)) => {
                     // тянем невыделенный ключ — выделяем только его
                     if !doc.key_selection.contains(&(id, f)) {
                         doc.key_selection.clear();
@@ -292,31 +477,29 @@ impl Timeline {
                     doc.selected = Some(id);
                     Some(Drag::Keys { from: f, to: f })
                 }
-                _ => origin.filter(|p| p.x > rect.left() + NAME_W).map(|_| Drag::Scrub),
+                None => Some(Drag::Scrub),
             };
         }
 
-        let pos = resp.interact_pointer_pos();
-        let f = pos.map(|p| self.frame_at(rect, p.x)).unwrap_or(0);
-        // ближайшая граница между кадрами
-        let edge = pos.map(|p| ((p.x - rect.left() - NAME_W) / self.frame_w).round().max(0.0) as u32).unwrap_or(0);
-        if let (Some(drag), Some(_)) = (&mut self.drag, pos) {
+        let pos = ruler_resp.interact_pointer_pos().or(grid_resp.interact_pointer_pos());
+        if let (Some(drag), Some(p)) = (&mut self.drag, pos) {
             match drag {
                 Drag::Scrub => {
-                    doc.frame = f;
+                    doc.frame = g.frame_at(p.x);
                     doc.playing = false;
                 }
-                Drag::Keys { to, .. } => *to = f,
+                Drag::Keys { to, .. } => *to = g.frame_at(p.x),
                 Drag::End => {
-                    doc.project.rig.states[si].length = edge.clamp(1, MAX_FRAME);
+                    doc.project.rig.states[si].length = g.edge_at(p.x).clamp(1, MAX_FRAME);
                     doc.dirty = true;
                 }
-                Drag::OnionBefore => onion.before = doc.frame.saturating_sub(edge).min(30),
-                Drag::OnionAfter => onion.after = edge.saturating_sub(doc.frame + 1).min(30),
+                Drag::OnionBefore => onion.before = doc.frame.saturating_sub(g.edge_at(p.x)).min(30),
+                Drag::OnionAfter => onion.after = g.edge_at(p.x).saturating_sub(doc.frame + 1).min(30),
+                Drag::Scrollbar { .. } => {}
             }
         }
 
-        if resp.drag_stopped() {
+        if ruler_resp.drag_stopped() || grid_resp.drag_stopped() {
             if let Some(Drag::Keys { from, to }) = self.drag {
                 if from != to {
                     doc.checkpoint();
@@ -327,15 +510,8 @@ impl Timeline {
             self.drag = None;
         }
 
-        if resp.double_clicked() && matches!(ruler_hit, Some(Drag::End)) {
-            if let Some(last) = doc.project.rig.states[si].last_key_frame() {
-                doc.checkpoint();
-                doc.project.rig.states[si].length = last + 1;
-            }
-        }
-
-        if resp.clicked() && ruler_hit.is_none() {
-            if let Some(p) = resp.interact_pointer_pos() {
+        if grid_resp.clicked() {
+            if let Some(p) = grid_resp.interact_pointer_pos() {
                 let m = ui.input(|i| i.modifiers);
                 if let Some((id, f)) = hovered_key {
                     if m.shift || m.command {
@@ -351,12 +527,10 @@ impl Timeline {
                     doc.frame = f;
                 } else {
                     doc.key_selection.clear();
-                    if p.x > rect.left() + NAME_W {
-                        doc.frame = self.frame_at(rect, p.x);
-                        doc.playing = false;
-                    }
+                    doc.frame = g.frame_at(p.x);
+                    doc.playing = false;
                     if let Some(id) = row_of(p.y) {
-                        if p.x < rect.left() + NAME_W {
+                        if m.shift || m.command {
                             doc.select_click(id, m.shift, m.command);
                         } else if !doc.is_selected(id) {
                             doc.select_only(Some(id));
@@ -366,7 +540,7 @@ impl Timeline {
             }
         }
 
-        if resp.secondary_clicked() {
+        if grid_resp.secondary_clicked() {
             self.menu_key = hovered_key;
             // ПКМ по невыделенному ключу — выделить его
             if let Some(k) = hovered_key.filter(|k| !doc.key_selection.contains(k)) {
@@ -374,26 +548,19 @@ impl Timeline {
                 doc.key_selection.insert(k);
             }
             // ПКМ по пустому месту ставит бегунок, чтобы «Вставить» шло туда
-            if let (None, Some(p)) = (hovered_key, resp.interact_pointer_pos()) {
-                if p.x > rect.left() + NAME_W {
-                    doc.frame = self.frame_at(rect, p.x);
-                }
+            if let (None, Some(p)) = (hovered_key, grid_resp.interact_pointer_pos()) {
+                doc.frame = g.frame_at(p.x);
             }
         }
-
         let menu_key = self.menu_key;
-        resp.context_menu(|ui| key_menu(ui, doc, si, menu_key));
-
-        if hovered_key.is_some() && ruler_hit.is_none() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        }
+        grid_resp.context_menu(|ui| key_menu(ui, doc, si, menu_key));
     }
 }
 
 fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(PartId, u32)>) {
     let n = doc.key_selection.len();
     if menu_key.is_some() {
-        ui.label(if n > 1 { format!("Ключей: {n}") } else { format!("Ключ: кадр {}", menu_key.map_or(0, |k| k.1)) });
+        ui.label(if n > 1 { format!("Ключей: {n}") } else { format!("Ключ: кадр {}", menu_key.map_or(0, |k| k.1) + 1) });
         ui.separator();
         // easing общий для всех выделенных, если совпадает
         let st = &doc.project.rig.states[si];
@@ -415,7 +582,7 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
             ui.close();
         }
     }
-    if ui.add_enabled(doc.has_key_clipboard(), egui::Button::new(format!("Вставить на кадр {}   Ctrl+V", doc.frame))).clicked() {
+    if ui.add_enabled(doc.has_key_clipboard(), egui::Button::new(format!("Вставить на кадр {}   Ctrl+V", doc.frame + 1))).clicked() {
         doc.paste_keys();
         ui.close();
     }
@@ -428,7 +595,7 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
 /// Скобка onion skin: `[` слева или `]` справа.
 fn bracket(painter: &egui::Painter, x: f32, ruler: Rect, left: bool, color: Color32) {
     let dx = if left { 5.0 } else { -5.0 };
-    let (t, b) = (ruler.top() + 2.0, ruler.bottom() - 2.0);
+    let (t, b) = (ruler.top() + 3.0, ruler.bottom() - 3.0);
     let s = Stroke::new(2.0, color);
     painter.line_segment([Pos2::new(x, t), Pos2::new(x, b)], s);
     painter.line_segment([Pos2::new(x, t), Pos2::new(x + dx, t)], s);

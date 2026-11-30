@@ -1,0 +1,216 @@
+//! Строка слоя в духе Animate: цветная полоска, иконка, имя, кнопки справа.
+//! Общая для иерархии и таймлайна.
+
+use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
+use ukey_core::PartId;
+
+use crate::document::Document;
+use crate::icons;
+use crate::theme;
+use crate::widgets::icon_toggle;
+
+/// Изменение из строки; применяется после прохода по всем строкам.
+pub enum RowAction {
+    Click(PartId),
+    Visible(PartId, bool),
+    Lock(PartId, bool),
+    Color(PartId, [u8; 3]),
+    Drop(PartId, Option<PartId>),
+    Reorder(PartId, i32),
+}
+
+#[derive(Clone, Copy)]
+pub struct RowOptions {
+    /// Отступ по глубине иерархии.
+    pub indent: bool,
+    /// Кнопка замка (только таймлайн).
+    pub lock: bool,
+    /// Перетаскивание для перепривязки (только иерархия).
+    pub reparent: bool,
+}
+
+const CELL: f32 = 28.0;
+
+pub fn right_width(o: RowOptions) -> f32 {
+    (if o.lock { 3.0 } else { 2.0 }) * CELL + 6.0
+}
+
+/// Ячейка кнопки справа в строке.
+fn cell(ui: &mut Ui, rect: Rect, index: usize, o: RowOptions) -> Ui {
+    let x = rect.right() - right_width(o) + index as f32 * CELL;
+    let r = Rect::from_min_size(Pos2::new(x, rect.top()), egui::vec2(CELL, rect.height()));
+    ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)))
+}
+
+/// Шапка колонок: глаз и замок переключают все слои.
+pub fn header(ui: &mut Ui, doc: &Document, title: &str, o: RowOptions, acts: &mut Vec<RowAction>) -> Rect {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme::PANEL);
+    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::SEPARATOR));
+    ui.painter().text(rect.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.0), theme::TEXT);
+
+    let rig = &doc.project.rig;
+    let ids: Vec<PartId> = rig.walk_tree().into_iter().map(|(p, _)| p).collect();
+    let all_visible = ids.iter().all(|id| rig.visible_of(*id, doc.current_state()));
+    let all_locked = !ids.is_empty() && ids.iter().all(|id| rig.parts[*id].locked);
+
+    let mut c = cell(ui, rect, 0, o);
+    if icon_toggle(&mut c, icons::EYE, all_visible, "Показать/скрыть все").clicked() {
+        acts.extend(ids.iter().map(|id| RowAction::Visible(*id, !all_visible)));
+    }
+    if o.lock {
+        let mut c = cell(ui, rect, 1, o);
+        if icon_toggle(&mut c, if all_locked { icons::LOCK } else { icons::LOCK_OPEN }, all_locked, "Закрепить/открепить все").clicked() {
+            acts.extend(ids.iter().map(|id| RowAction::Lock(*id, !all_locked)));
+        }
+    }
+    rect
+}
+
+pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o: RowOptions, acts: &mut Vec<RowAction>) -> egui::Response {
+    let rig = &doc.project.rig;
+    let part = &rig.parts[id];
+    let visible = rig.visible_of(id, doc.current_state());
+    let locked = part.locked;
+    let selected = doc.is_selected(id);
+    let primary = doc.selected == Some(id);
+    let [r, g, b] = rig.color_of(id);
+    let color = Color32::from_rgb(r, g, b);
+
+    let sense = if o.reparent { Sense::click_and_drag() } else { Sense::click() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), sense);
+    let painter = ui.painter_at(rect);
+
+    let drop_hover = o.reparent && resp.dnd_hover_payload::<PartId>().is_some_and(|src| *src != id);
+    let bg = if selected {
+        theme::SELECTION
+    } else if resp.hovered() {
+        Color32::from_rgb(42, 43, 48)
+    } else {
+        Color32::from_rgb(33, 34, 37)
+    };
+    painter.rect_filled(rect, 0.0, bg);
+    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::BG));
+    if drop_hover {
+        painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+    }
+    painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())), 0.0, color);
+
+    // иконка типа и имя
+    let x0 = rect.left() + 12.0 + if o.indent { depth as f32 * 16.0 } else { 0.0 };
+    let icon = if part.sprite.is_some() { icons::IMAGE } else { icons::FOLDER };
+    let icon_rect = Rect::from_center_size(Pos2::new(x0 + 8.0, rect.center().y), egui::vec2(16.0, 16.0));
+    egui::Image::new(icon).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
+    let name_color = if visible { theme::TEXT } else { theme::TEXT_WEAK };
+    let name_rect = Rect::from_min_max(Pos2::new(x0 + 24.0, rect.top()), Pos2::new(rect.right() - right_width(o) - 6.0, rect.bottom()));
+    let galley = painter.layout(part.name.clone(), egui::FontId::proportional(14.0), name_color, f32::INFINITY);
+    let name_w = galley.size().x;
+    painter.with_clip_rect(name_rect).galley(Pos2::new(name_rect.left(), rect.center().y - galley.size().y * 0.5), galley, name_color);
+    if primary {
+        // маркер основного выделения — цветной квадрат у имени, как в Animate
+        let mx = (name_rect.left() + name_w + 10.0).min(name_rect.right() - 6.0);
+        let m = Rect::from_center_size(Pos2::new(mx, rect.center().y), egui::vec2(9.0, 9.0));
+        painter.rect(m, 1.0, color.gamma_multiply(0.4), Stroke::new(1.5, color), egui::StrokeKind::Inside);
+    }
+
+    // кнопки справа добавляются после строки и перехватывают её клики
+    let mut i = 0;
+    let mut c = cell(ui, rect, i, o);
+    if icon_toggle(&mut c, if visible { icons::EYE } else { icons::EYE_OFF }, visible, "Видимость").clicked() {
+        acts.push(RowAction::Visible(id, !visible));
+    }
+    i += 1;
+    if o.lock {
+        let mut c = cell(ui, rect, i, o);
+        if icon_toggle(&mut c, if locked { icons::LOCK } else { icons::LOCK_OPEN }, locked, "Закрепить: нельзя выбрать и двигать во вьюпорте").clicked() {
+            acts.push(RowAction::Lock(id, !locked));
+        }
+        i += 1;
+    }
+    let mut c = cell(ui, rect, i, o);
+    let mut rgb = [r, g, b];
+    c.scope(|ui| {
+        ui.spacing_mut().interact_size = egui::vec2(14.0, 14.0);
+        if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Цвет слоя").changed() {
+            acts.push(RowAction::Color(id, rgb));
+        }
+    });
+
+    if resp.clicked() {
+        acts.push(RowAction::Click(id));
+    }
+    if o.reparent {
+        if resp.drag_started() {
+            egui::DragAndDrop::set_payload(ui.ctx(), id);
+        }
+        if resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(p) = ui.ctx().pointer_interact_pos() {
+                let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("layer-dnd"));
+                let n = if selected { doc.selected_roots().len() } else { 1 };
+                let label = if n > 1 { format!("{n} слоёв") } else { part.name.clone() };
+                ui.ctx().layer_painter(layer).text(p + egui::vec2(12.0, 4.0), egui::Align2::LEFT_TOP, label, egui::FontId::proportional(13.0), theme::TEXT);
+            }
+        }
+        if let Some(src) = resp.dnd_release_payload::<PartId>() {
+            if *src != id {
+                acts.push(RowAction::Drop(*src, Some(id)));
+            }
+        }
+        resp.context_menu(|ui| {
+            if ui.button("Выше").clicked() {
+                acts.push(RowAction::Reorder(id, -1));
+                ui.close();
+            }
+            if ui.button("Ниже").clicked() {
+                acts.push(RowAction::Reorder(id, 1));
+                ui.close();
+            }
+            if ui.button("Сделать корневым").clicked() {
+                acts.push(RowAction::Drop(id, None));
+                ui.close();
+            }
+        });
+    }
+    resp
+}
+
+pub fn apply(ui: &Ui, doc: &mut Document, acts: Vec<RowAction>) {
+    // массовые переключатели из шапки — одним шагом истории
+    let mut checkpointed = false;
+    let mut cp = |doc: &mut Document| {
+        if !checkpointed {
+            doc.checkpoint();
+            checkpointed = true;
+        }
+    };
+    for a in acts {
+        match a {
+            RowAction::Click(id) => {
+                let m = ui.input(|i| i.modifiers);
+                doc.select_click(id, m.shift, m.command);
+            }
+            RowAction::Visible(id, v) => {
+                cp(doc);
+                doc.write_visible(id, v);
+            }
+            RowAction::Lock(id, v) => {
+                cp(doc);
+                doc.project.rig.parts[id].locked = v;
+            }
+            RowAction::Color(id, c) => {
+                cp(doc);
+                doc.project.rig.parts[id].color = Some(c);
+            }
+            RowAction::Drop(id, parent) => {
+                // перетаскивание выделенного слоя переносит всё выделение
+                let ids = if doc.is_selected(id) { doc.selected_roots() } else { vec![id] };
+                doc.reparent_many(&ids, parent);
+            }
+            RowAction::Reorder(id, d) => {
+                cp(doc);
+                doc.project.rig.move_sibling(id, d);
+            }
+        }
+    }
+}

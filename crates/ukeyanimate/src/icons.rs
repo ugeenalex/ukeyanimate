@@ -7,7 +7,7 @@ pub const FIRST: ImageSource<'static> = egui::include_image!("../assets/icons/ch
 pub const PREV: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-left.svg");
 pub const NEXT: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-right.svg");
 pub const LAST: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-double-right.svg");
-pub const PLAY: ImageSource<'static> = egui::include_image!("../assets/icons/play-filled.svg");
+pub const PLAY: ImageSource<'static> = egui::include_image!("../assets/icons/play.svg");
 pub const PAUSE: ImageSource<'static> = egui::include_image!("../assets/icons/pause.svg");
 pub const PLUS: ImageSource<'static> = egui::include_image!("../assets/icons/plus.svg");
 pub const TRASH: ImageSource<'static> = egui::include_image!("../assets/icons/trash.svg");
@@ -21,6 +21,7 @@ pub const KEY: ImageSource<'static> = egui::include_image!("../assets/icons/plus
 pub const CHEVRON_DOWN: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-down.svg");
 pub const LOCK: ImageSource<'static> = egui::include_image!("../assets/icons/lock.svg");
 pub const LOCK_OPEN: ImageSource<'static> = egui::include_image!("../assets/icons/lock-open.svg");
+pub const LOOP: ImageSource<'static> = egui::include_image!("../assets/icons/loop.svg");
 pub const HOME: ImageSource<'static> = egui::include_image!("../assets/icons/home.svg");
 
 pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {

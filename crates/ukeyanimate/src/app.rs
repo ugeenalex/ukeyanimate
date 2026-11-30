@@ -242,7 +242,7 @@ impl App {
         if paste {
             let n = self.doc.paste_keys();
             if n > 0 {
-                self.info(format!("Вставлено ключей: {n} на кадр {}", self.doc.frame));
+                self.info(format!("Вставлено ключей: {n} на кадр {}", self.doc.frame + 1));
             }
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_SELECT_ALL)) {
@@ -450,7 +450,7 @@ impl eframe::App for App {
 
         let mut h_action = None;
         egui::Panel::left("hierarchy").frame(side).resizable(true).default_size(SIDE_W + 20.0).min_size(220.0).show(ui, |ui| {
-            widgets::panel_header(ui, "Персонаж");
+            widgets::panel_header(ui, "Сцена");
             h_action = hierarchy::ui(ui, &mut self.doc);
         });
 
@@ -459,13 +459,15 @@ impl eframe::App for App {
         egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 60.0).min_size(280.0).show(ui, |ui| {
             widgets::panel_header(ui, "Свойства");
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                // содержимое не должно расширять панель
                 ui.set_width(ui.available_width());
+                ui.set_max_width(ui.available_width());
                 i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut self.viewport.settings, &mut self.inspector);
             });
         });
 
         let bottom = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
-        egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(240.0).min_size(120.0).show(ui, |ui| {
+        egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(300.0).min_size(140.0).show(ui, |ui| {
             widgets::panel_header(ui, "Таймлайн");
             self.timeline.ui(ui, &mut self.doc, &mut self.onion);
         });

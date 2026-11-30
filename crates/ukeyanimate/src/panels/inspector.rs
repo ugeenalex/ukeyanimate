@@ -40,6 +40,7 @@ pub fn ui(
 ) -> Option<InspectorAction> {
     let mut action = None;
     let ctx = ui.ctx().clone();
+    widgets::fit_fields(ui);
 
     widgets::section(ui, "sec-tool", "Инструмент выделения", |ui| {
         row(ui, "Привязка", |ui| ui.checkbox(&mut view.snap, "к направляющим и холсту"));
@@ -252,7 +253,7 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
     let mut z = doc.project.rig.z_of(id, state);
 
     let vis = row(ui, "Видимость", |ui| ui.checkbox(&mut visible, ""));
-    let zr = row(ui, "Z-порядок", |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, 92.0));
+    let zr = row(ui, "Z-порядок", |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, widgets::field_w(ui)));
     track(doc, &zr);
     if vis.changed() {
         doc.checkpoint();
@@ -285,7 +286,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
 
     row(ui, "Холст", |ui| {
         for (v, p) in [(&mut c.width, "W"), (&mut c.height, "H")] {
-            let r = widgets::int(ui, v, p, "", 1..=8192, 92.0);
+            let r = widgets::int(ui, v, p, "", 1..=8192, widgets::field_w(ui));
             track(doc, &r);
             changed |= r.changed();
         }
@@ -313,7 +314,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
         changed = true;
     }
     row(ui, "Частота", |ui| {
-        widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, 92.0);
+        widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, widgets::field_w(ui));
     });
     if changed {
         doc.project.canvas = c;

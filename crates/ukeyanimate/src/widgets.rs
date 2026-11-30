@@ -60,9 +60,25 @@ pub fn caption(ui: &mut Ui, label: &str) {
     ui.label(RichText::new(label).color(theme::TEXT_WEAK));
 }
 
+fn field_w_id() -> egui::Id {
+    egui::Id::unique("ukey-field-width")
+}
+
+/// Ширина числовых полей под текущую ширину панели (две колонки + кнопка),
+/// чтобы содержимое не распирало панель.
+pub fn fit_fields(ui: &Ui) {
+    let w = ((ui.available_width() - theme::LABEL_W - 44.0) / 2.0).clamp(56.0, 92.0);
+    ui.ctx().data_mut(|d| d.insert_temp(field_w_id(), w));
+}
+
+pub fn field_w(ui: &Ui) -> f32 {
+    ui.ctx().data(|d| d.get_temp(field_w_id())).unwrap_or(92.0)
+}
+
 /// Числовое поле в тёмной рамке: «X 165.2».
 pub fn num(ui: &mut Ui, value: &mut f32, prefix: &str, suffix: &str, speed: f64, decimals: usize) -> Response {
-    num_w(ui, value, prefix, suffix, speed, decimals, 92.0)
+    let w = field_w(ui);
+    num_w(ui, value, prefix, suffix, speed, decimals, w)
 }
 
 pub fn num_w(ui: &mut Ui, value: &mut f32, prefix: &str, suffix: &str, speed: f64, decimals: usize, width: f32) -> Response {

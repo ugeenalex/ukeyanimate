@@ -2,7 +2,7 @@ Icons: line-md (Material Line Icons) v3.0.5
 https://github.com/cyberalien/line-md
 Author: Vjacheslav Trushkin
 Modified: SMIL animations removed (final frame kept), color set to white.
-lock.svg / lock-open.svg are drawn for UKeyAnimate in the same style (not part of line-md).
+lock.svg / lock-open.svg / loop.svg are drawn for UKeyAnimate in the same style (not part of line-md).
 
 MIT License
 

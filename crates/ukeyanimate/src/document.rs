@@ -404,9 +404,9 @@ impl Document {
         self.dirty = true;
     }
 
-    /// Видимость: в эталоне — свойство части, в состоянии — переопределение.
-    pub fn set_visible(&mut self, id: PartId, visible: bool) {
-        self.checkpoint();
+    /// Видимость без checkpoint: в эталоне — свойство части, в состоянии — переопределение.
+    pub fn write_visible(&mut self, id: PartId, visible: bool) {
+        self.dirty = true;
         match self.state {
             None => self.project.rig.parts[id].visible = visible,
             Some(si) => {
