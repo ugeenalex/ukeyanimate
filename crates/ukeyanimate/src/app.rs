@@ -475,6 +475,10 @@ impl eframe::App for App {
         // фиксированная ширина: панель не «скачет» при смене выделения
         egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 60.0).min_size(280.0).show(ui, |ui| {
             widgets::panel_header(ui, "Свойства");
+            egui::Panel::bottom("project-settings")
+                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))
+                .resizable(false)
+                .show(ui, |ui| inspector::project_panel(ui, &mut self.doc));
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 // содержимое не должно расширять панель
                 ui.set_width(ui.available_width());

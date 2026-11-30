@@ -46,8 +46,29 @@ pub fn ui(
         row(ui, "Привязка", |ui| ui.checkbox(&mut view.snap, "к направляющим и холсту"));
     });
 
-    if let Some(si) = doc.state {
-        widgets::section(ui, "sec-state", "Состояние", |ui| {
+    // показываем свойства одного объекта: части, если выбрана одна; иначе — состояния
+    let n = doc.selection.len();
+    let part = doc.selected.filter(|id| n == 1 && doc.project.rig.parts.contains_key(*id));
+    if n > 1 {
+        widgets::section(ui, "sec-multi", &format!("Выделено частей: {n}"), |ui| {
+            ui.label(egui::RichText::new("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.").color(theme::TEXT_WEAK));
+        });
+    } else if let Some(id) = part {
+        let title = format!("Часть: {}", doc.project.rig.parts[id].name);
+        widgets::section(ui, "sec-part", &title, |ui| {
+            let mut name = doc.project.rig.parts[id].name.clone();
+            let r = row(ui, "Имя", |ui| widgets::text(ui, &mut name, "имя части"));
+            track(doc, &r);
+            if r.changed() {
+                doc.project.rig.parts[id].name = name;
+            }
+            sprite_rows(ui, doc, tex, &ctx, id, &mut action);
+            transform_rows(ui, doc, tex, &ctx, id, st);
+            misc_rows(ui, doc, id);
+        });
+    } else if let Some(si) = doc.state {
+        let title = format!("Состояние: {}", doc.project.rig.states[si].name);
+        widgets::section(ui, "sec-state", &title, |ui| {
             let mut name = doc.project.rig.states[si].name.clone();
             let r = row(ui, "Имя", |ui| widgets::text(ui, &mut name, "имя состояния"));
             track(doc, &r);
@@ -59,31 +80,26 @@ pub fn ui(
                 doc.checkpoint();
                 doc.project.rig.states[si].looped = looped;
             }
-            ui.label(egui::RichText::new("Правки позы ставят ключ на текущий кадр (автоключ)").small().color(theme::TEXT_WEAK));
-        });
-    }
-
-    if let Some(id) = doc.selected.filter(|id| doc.project.rig.parts.contains_key(*id)) {
-        let title = format!("Часть: {}", doc.project.rig.parts[id].name);
-        widgets::section(ui, "sec-part", &title, |ui| {
-            let n = doc.selection.len();
-            if n > 1 {
-                ui.label(egui::RichText::new(format!("Выделено: {n}. Трансформация применяется ко всем как приращение")).small().color(theme::TEXT_WEAK));
-            }
-            let mut name = doc.project.rig.parts[id].name.clone();
-            let r = row(ui, "Имя", |ui| widgets::text(ui, &mut name, "имя слоя"));
+            let mut len = doc.project.rig.states[si].length;
+            let r = row(ui, "Длина", |ui| widgets::int(ui, &mut len, "", " кадр.", 1..=crate::document::MAX_FRAME, widgets::field_w(ui) * 1.4));
             track(doc, &r);
             if r.changed() {
-                doc.project.rig.parts[id].name = name;
+                doc.project.rig.states[si].length = len;
             }
-            sprite_rows(ui, doc, tex, &ctx, id, &mut action);
-            transform_rows(ui, doc, tex, &ctx, id, st);
-            misc_rows(ui, doc, id);
+            ui.label(egui::RichText::new("Правки позы ставят ключ на текущий кадр (автоключ)").color(theme::TEXT_WEAK));
+        });
+    } else {
+        widgets::section(ui, "sec-base", "Эталон", |ui| {
+            ui.label(egui::RichText::new("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства.").color(theme::TEXT_WEAK));
         });
     }
-
-    widgets::section(ui, "sec-project", "Проект и холст", |ui| project_rows(ui, doc));
     action
+}
+
+/// Настройки проекта — внизу правой колонки, видны всегда.
+pub fn project_panel(ui: &mut egui::Ui, doc: &mut Document) {
+    widgets::fit_fields(ui);
+    widgets::section(ui, "sec-project", "Настройки проекта", |ui| project_rows(ui, doc));
 }
 
 fn sprite_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartId, action: &mut Option<InspectorAction>) {

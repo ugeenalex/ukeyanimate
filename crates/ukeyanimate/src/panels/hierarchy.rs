@@ -104,6 +104,8 @@ fn states(ui: &mut Ui, doc: &mut Document) {
         }
     }
     if let Some(s) = pick {
+        // выбор состояния снимает выделение частей — в свойствах показывается одно
+        doc.select_only(None);
         doc.state = s;
         doc.playing = false;
         doc.key_selection.clear();

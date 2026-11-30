@@ -79,6 +79,10 @@ impl Geo {
 
 impl Timeline {
     pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) {
+        // содержимое всегда занимает всю панель: иначе изменяемая панель
+        // подстраивается под содержимое и «уезжает» при каждой перерисовке
+        let rest = (ui.max_rect().bottom() - ui.cursor().top()).max(0.0);
+        ui.set_min_height(rest);
         self.toolbar(ui, doc, onion);
         ui.add_space(2.0);
 
