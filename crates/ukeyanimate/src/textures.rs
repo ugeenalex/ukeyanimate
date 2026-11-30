@@ -45,10 +45,6 @@ impl TextureCache {
         self.get(ctx, dir, key).map(|t| t.size)
     }
 
-    pub fn is_missing(&self, key: &str) -> bool {
-        self.failed.contains(key)
-    }
-
     /// Выгружает текстуры, на которые больше никто не ссылается.
     pub fn prune(&mut self, rig: &Rig) {
         let used = used_sprites(rig);

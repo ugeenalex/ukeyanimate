@@ -18,7 +18,9 @@ pub const EYE: ImageSource<'static> = egui::include_image!("../assets/icons/watc
 pub const EYE_OFF: ImageSource<'static> = egui::include_image!("../assets/icons/watch-off.svg");
 pub const ONION: ImageSource<'static> = egui::include_image!("../assets/icons/image-twotone.svg");
 pub const KEY: ImageSource<'static> = egui::include_image!("../assets/icons/plus-circle.svg");
-pub const SETTINGS: ImageSource<'static> = egui::include_image!("../assets/icons/cog.svg");
+pub const CHEVRON_DOWN: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-down.svg");
+pub const LOCK: ImageSource<'static> = egui::include_image!("../assets/icons/lock.svg");
+pub const LOCK_OPEN: ImageSource<'static> = egui::include_image!("../assets/icons/lock-open.svg");
 pub const HOME: ImageSource<'static> = egui::include_image!("../assets/icons/home.svg");
 
 pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {

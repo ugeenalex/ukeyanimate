@@ -1,0 +1,132 @@
+//! Общие элементы панелей: секции, строки свойств, числовые поля.
+
+use egui::{Color32, Response, RichText, Sense, Stroke, Ui};
+
+use crate::icons;
+use crate::theme;
+
+/// Сворачиваемая секция: шеврон, заголовок и линия до края.
+pub fn section<R>(ui: &mut Ui, id: &str, title: &str, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    let id = ui.make_persistent_id(id);
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    let open = state.is_open();
+
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
+    if resp.clicked() {
+        state.toggle(ui);
+    }
+    let painter = ui.painter_at(rect);
+    let src = if open { icons::CHEVRON_DOWN } else { icons::NEXT };
+    let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(10.0, 0.0), egui::vec2(14.0, 14.0));
+    egui::Image::new(src).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
+    let galley = painter.layout_no_wrap(title.to_owned(), egui::FontId::proportional(14.5), theme::TEXT);
+    let text_pos = rect.left_center() + egui::vec2(24.0, -galley.size().y * 0.5);
+    let text_w = galley.size().x;
+    painter.galley(text_pos, galley, theme::TEXT);
+    let line_x = text_pos.x + text_w + 10.0;
+    if line_x < rect.right() - 4.0 {
+        painter.line_segment([egui::pos2(line_x, rect.center().y), egui::pos2(rect.right() - 4.0, rect.center().y)], Stroke::new(1.0, theme::SEPARATOR));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    state.store(ui.ctx());
+
+    if open {
+        let r = ui.scope(|ui| {
+            ui.add_space(2.0);
+            add(ui)
+        });
+        ui.add_space(8.0);
+        Some(r.inner)
+    } else {
+        None
+    }
+}
+
+/// Строка «подпись — содержимое» с фиксированной колонкой подписей.
+pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.set_min_height(theme::ROW_H);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(theme::LABEL_W, theme::ROW_H), Sense::hover());
+        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.5), theme::TEXT_WEAK);
+        add(ui)
+    })
+    .inner
+}
+
+/// Подпись над содержимым (для широких строк, как «Pivot» в Animate).
+pub fn caption(ui: &mut Ui, label: &str) {
+    ui.label(RichText::new(label).color(theme::TEXT_WEAK));
+}
+
+/// Числовое поле в тёмной рамке: «X 165.2».
+pub fn num(ui: &mut Ui, value: &mut f32, prefix: &str, suffix: &str, speed: f64, decimals: usize) -> Response {
+    num_w(ui, value, prefix, suffix, speed, decimals, 92.0)
+}
+
+pub fn num_w(ui: &mut Ui, value: &mut f32, prefix: &str, suffix: &str, speed: f64, decimals: usize, width: f32) -> Response {
+    ui.scope(|ui| {
+        field_style(ui);
+        let dv = egui::DragValue::new(value)
+            .speed(speed)
+            .fixed_decimals(decimals)
+            .prefix(if prefix.is_empty() { String::new() } else { format!("{prefix} ") })
+            .suffix(suffix);
+        ui.add_sized([width, theme::ROW_H - 2.0], dv)
+    })
+    .inner
+}
+
+/// Целочисленное поле в том же стиле.
+pub fn int<T: egui::emath::Numeric>(ui: &mut Ui, value: &mut T, prefix: &str, suffix: &str, range: std::ops::RangeInclusive<T>, width: f32) -> Response {
+    ui.scope(|ui| {
+        field_style(ui);
+        let dv = egui::DragValue::new(value)
+            .range(range)
+            .prefix(if prefix.is_empty() { String::new() } else { format!("{prefix} ") })
+            .suffix(suffix);
+        ui.add_sized([width, theme::ROW_H - 2.0], dv)
+    })
+    .inner
+}
+
+/// Текстовое поле во всю ширину.
+pub fn text(ui: &mut Ui, value: &mut String, hint: &str) -> Response {
+    let w = ui.available_width();
+    ui.add_sized(
+        [w, theme::ROW_H - 2.0],
+        egui::TextEdit::singleline(value).hint_text(hint).margin(egui::vec2(8.0, 5.0)).align(egui::Align2::LEFT_CENTER),
+    )
+}
+
+/// Поля как в референсе: тёмный фон, моноширинный текст, без обводки.
+fn field_style(ui: &mut Ui) {
+    ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
+    let w = &mut ui.style_mut().visuals.widgets;
+    for wv in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+        wv.bg_fill = theme::FIELD;
+        wv.weak_bg_fill = theme::FIELD;
+    }
+    w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(70, 72, 80));
+}
+
+/// Квадратная кнопка-иконка без рамки (для строк слоёв и полей).
+pub fn icon_toggle(ui: &mut Ui, src: egui::ImageSource<'static>, on: bool, hint: &str) -> Response {
+    let tint = if on { theme::TEXT } else { theme::TEXT_WEAK.gamma_multiply(0.6) };
+    let img = egui::Image::new(src).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(tint);
+    ui.add(egui::Button::image(img).frame(false).min_size(egui::vec2(24.0, 24.0))).on_hover_text(hint)
+}
+
+/// Заголовок панели: тёмная полоса во всю ширину с синим акцентом слева.
+pub fn panel_header(ui: &mut Ui, title: &str) {
+    let full = ui.max_rect();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), Sense::hover());
+    // полоса выходит за внутренние отступы панели
+    let bar = egui::Rect::from_min_max(egui::pos2(full.left() - 10.0, rect.top()), egui::pos2(full.right() + 10.0, rect.bottom()));
+    let p = ui.painter();
+    p.rect_filled(bar, 0.0, theme::HEADER);
+    p.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(3.0, bar.height())), 0.0, theme::ACCENT);
+    p.text(egui::pos2(rect.left() + 2.0, rect.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), theme::TEXT);
+    ui.add_space(4.0);
+}

@@ -569,6 +569,7 @@ dependencies = [
  "ahash",
  "egui",
  "enum-map",
+ "image",
  "itertools",
  "log",
  "profiling",
@@ -2531,7 +2532,7 @@ dependencies = [
 
 [[package]]
 name = "ukey-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -2543,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "ukeyanimate"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "eframe",

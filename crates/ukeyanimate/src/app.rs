@@ -5,7 +5,8 @@ use egui::{Key, KeyboardShortcut, Modifiers};
 use crate::document::Document;
 use crate::jobs::{After, JobResult, Jobs};
 use crate::panels::hierarchy::{self, HierarchyAction};
-use crate::panels::inspector::{self, InspectorAction};
+use crate::panels::inspector::{self, InspectorAction, InspectorState};
+use crate::{theme, widgets};
 use crate::panels::timeline::{self, Timeline};
 use crate::panels::viewport::{Onion, Viewport};
 use crate::textures::TextureCache;
@@ -29,6 +30,7 @@ pub struct App {
     viewport: Viewport,
     timeline: Timeline,
     onion: Onion,
+    inspector: InspectorState,
     jobs: Jobs,
     trim_padding: u32,
     write_frames: bool,
@@ -42,7 +44,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        theme::apply(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let mut app = Self {
             doc: Document::default(),
@@ -50,6 +52,7 @@ impl App {
             viewport: Viewport::default(),
             timeline: Timeline::default(),
             onion: Onion::default(),
+            inspector: InspectorState::default(),
             jobs: Jobs::new(cc.egui_ctx.clone()),
             trim_padding: 2,
             write_frames: false,
@@ -285,6 +288,8 @@ impl App {
 
     fn menu(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
+            ui.add(egui::Image::new(egui::include_image!("../assets/app-icon-256.png")).fit_to_exact_size(egui::vec2(18.0, 18.0)));
+            ui.add_space(4.0);
             ui.menu_button("Файл", |ui| {
                 if ui.button("Новый   Ctrl+N").clicked() {
                     self.request(After::New);
@@ -438,25 +443,30 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
+        let bar = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(8, 4));
+        egui::Panel::top("menu").frame(bar).show(ui, |ui| self.menu(ui));
+
+        let side = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 8 });
 
         let mut h_action = None;
-        egui::Panel::left("hierarchy").resizable(true).default_size(SIDE_W).min_size(200.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                h_action = hierarchy::ui(ui, &mut self.doc);
-            });
+        egui::Panel::left("hierarchy").frame(side).resizable(true).default_size(SIDE_W + 20.0).min_size(220.0).show(ui, |ui| {
+            widgets::panel_header(ui, "Персонаж");
+            h_action = hierarchy::ui(ui, &mut self.doc);
         });
 
         let mut i_action = None;
         // фиксированная ширина: панель не «скачет» при смене выделения
-        egui::Panel::right("inspector").resizable(true).default_size(SIDE_W + 20.0).min_size(240.0).show(ui, |ui| {
+        egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 60.0).min_size(280.0).show(ui, |ui| {
+            widgets::panel_header(ui, "Свойства");
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                i_action = inspector::ui(ui, &mut self.doc, &self.textures);
+                i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut self.viewport.settings, &mut self.inspector);
             });
         });
 
-        egui::Panel::bottom("timeline").resizable(true).default_size(230.0).min_size(120.0).show(ui, |ui| {
+        let bottom = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
+        egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(240.0).min_size(120.0).show(ui, |ui| {
+            widgets::panel_header(ui, "Таймлайн");
             self.timeline.ui(ui, &mut self.doc, &mut self.onion);
         });
 

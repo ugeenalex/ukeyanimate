@@ -6,7 +6,9 @@ mod icons;
 mod jobs;
 mod panels;
 mod textures;
+mod theme;
 mod util;
+mod widgets;
 
 pub const APP_ID: &str = "io.github.ugeenalex.ukeyanimate";
 
@@ -16,7 +18,8 @@ fn main() -> eframe::Result {
             .with_title("UKeyAnimate")
             .with_app_id(APP_ID)
             .with_inner_size([1400.0, 860.0])
-            .with_min_inner_size([900.0, 560.0]),
+            .with_min_inner_size([900.0, 560.0])
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon-256.png")).unwrap_or_default()),
         ..Default::default()
     };
     let open = std::env::args_os().nth(1).map(std::path::PathBuf::from);

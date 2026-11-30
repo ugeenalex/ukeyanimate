@@ -158,6 +158,8 @@ impl Timeline {
                 Color32::TRANSPARENT
             };
             painter.rect_filled(row_rect, 0.0, bg);
+            let [cr, cg, cb] = doc.project.rig.color_of(*id);
+            painter.rect_filled(Rect::from_min_size(row_rect.min, Vec2::new(3.0, ROW_H)), 0.0, Color32::from_rgb(cr, cg, cb));
 
             painter.text(
                 Pos2::new(rect.left() + 6.0 + *depth as f32 * 10.0, y + ROW_H * 0.5),

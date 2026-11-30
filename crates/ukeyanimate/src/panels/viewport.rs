@@ -193,13 +193,15 @@ impl Viewport {
             if Some(id) != doc.selected {
                 if let Some(f) = part_frame(doc, tex, &ctx, view, id) {
                     let pts = f.corners().map(|p| f.img_to_screen(p));
-                    painter.add(Shape::closed_line(pts.to_vec(), Stroke::new(1.0, ACCENT.gamma_multiply(0.7))));
+                    let [r, g, b] = doc.project.rig.color_of(id);
+                    painter.add(Shape::closed_line(pts.to_vec(), Stroke::new(1.5, Color32::from_rgb(r, g, b))));
                 }
             }
         }
         let frame = doc.selected.and_then(|id| part_frame(doc, tex, &ctx, view, id));
         if let Some(f) = &frame {
-            draw_gizmo(&painter, f);
+            let [r, g, b] = doc.project.rig.color_of(f.part);
+            draw_gizmo(&painter, f, Color32::from_rgb(r, g, b), doc.project.rig.locked_of(f.part));
         }
 
         if self.settings.guides {
@@ -357,6 +359,9 @@ impl Viewport {
                 None => return,
             },
         };
+        if doc.project.rig.locked_of(id) {
+            return;
+        }
         let grab = if grab == Grab::Move && shift { Grab::Rotate } else { grab };
         // тянем невыделенную часть — выделяем только её
         if !doc.is_selected(id) {
@@ -472,6 +477,9 @@ fn pick(doc: &Document, tex: &mut TextureCache, ctx: &egui::Context, w: Vec2) ->
     let dir = doc.dir();
     let items = rig.evaluate(doc.current_state(), doc.frame as f32);
     items.iter().rev().find_map(|it| {
+        if rig.locked_of(it.part) {
+            return None;
+        }
         let size = tex.size(ctx, dir, it.sprite)?;
         let local = it.world.inverse().transform_point2(w);
         (local.x >= 0.0 && local.y >= 0.0 && local.x <= size.x && local.y <= size.y).then_some(it.part)
@@ -504,8 +512,14 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
     painter.line_segment([o - egui::vec2(0.0, 8.0), o + egui::vec2(0.0, 8.0)], s);
 }
 
-fn draw_gizmo(painter: &egui::Painter, f: &Frame) {
-    let stroke = Stroke::new(1.5, ACCENT);
+fn draw_gizmo(painter: &egui::Painter, f: &Frame, color: Color32, locked: bool) {
+    let stroke = Stroke::new(1.5, color);
+    if locked {
+        // закреплённый слой: только контур, без ручек
+        let pts = f.corners().map(|p| f.img_to_screen(p));
+        painter.add(Shape::dashed_line(&[pts[0], pts[1], pts[2], pts[3], pts[0]], stroke, 4.0, 3.0));
+        return;
+    }
     if f.size != Vec2::ZERO {
         let pts = f.corners().map(|p| f.img_to_screen(p));
         painter.add(Shape::closed_line(pts.to_vec(), stroke));

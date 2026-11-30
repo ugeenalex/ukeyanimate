@@ -22,7 +22,25 @@ pub struct Part {
     pub base: Transform,
     pub z: i32,
     pub visible: bool,
+    /// Цвет слоя (полоска в списке, рамка выделения). `None` — из палитры по порядку.
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
+    /// Закреплённый слой нельзя выбрать и двигать во вьюпорте.
+    #[serde(default)]
+    pub locked: bool,
 }
+
+/// Палитра цветов слоёв по умолчанию.
+pub const LAYER_PALETTE: [[u8; 3]; 8] = [
+    [77, 208, 225],
+    [186, 104, 200],
+    [255, 213, 79],
+    [102, 187, 106],
+    [255, 112, 67],
+    [66, 165, 245],
+    [255, 138, 101],
+    [240, 98, 146],
+];
 
 /// Отличия состояния от эталона. `None` = берётся значение эталона.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -113,6 +131,8 @@ impl Rig {
             base: Transform { pos: pivot, ..Default::default() },
             z: 0,
             visible: true,
+            color: Some(LAYER_PALETTE[self.parts.len() % LAYER_PALETTE.len()]),
+            locked: false,
         });
         self.siblings_mut(parent).push(id);
         id
@@ -194,6 +214,27 @@ impl Rig {
             let j = (i as i32 + delta).clamp(0, sib.len() as i32 - 1) as usize;
             sib.swap(i, j);
         }
+    }
+
+    /// Цвет слоя с учётом палитры по умолчанию.
+    pub fn color_of(&self, id: PartId) -> [u8; 3] {
+        self.parts[id].color.unwrap_or_else(|| {
+            let i = self.walk_tree().iter().position(|(p, _)| *p == id).unwrap_or(0);
+            LAYER_PALETTE[i % LAYER_PALETTE.len()]
+        })
+    }
+
+    /// Закреплён ли слой (сам или любой предок).
+    pub fn locked_of(&self, id: PartId) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            let Some(p) = self.parts.get(c) else { return false };
+            if p.locked {
+                return true;
+            }
+            cur = p.parent;
+        }
+        false
     }
 
     /// Обход в глубину: (id, глубина).

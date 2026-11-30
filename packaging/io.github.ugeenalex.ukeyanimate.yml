@@ -28,7 +28,7 @@ modules:
       - install -Dm755 target/release/ukeyanimate /app/bin/ukeyanimate
       - install -Dm644 packaging/io.github.ugeenalex.ukeyanimate.desktop /app/share/applications/io.github.ugeenalex.ukeyanimate.desktop
       - install -Dm644 packaging/io.github.ugeenalex.ukeyanimate.metainfo.xml /app/share/metainfo/io.github.ugeenalex.ukeyanimate.metainfo.xml
-      - install -Dm644 packaging/io.github.ugeenalex.ukeyanimate.svg /app/share/icons/hicolor/scalable/apps/io.github.ugeenalex.ukeyanimate.svg
+      - for s in 512 256 128 64 32; do install -Dm644 packaging/icons/$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.ugeenalex.ukeyanimate.png; done
       - install -Dm644 packaging/io.github.ugeenalex.ukeyanimate.mime.xml /app/share/mime/packages/io.github.ugeenalex.ukeyanimate.xml
     sources:
       - type: dir
