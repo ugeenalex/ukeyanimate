@@ -8,7 +8,8 @@ use glam::{Affine2, Vec2};
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
-use crate::rig::{DrawItem, Rig};
+use crate::effects::DropShadow;
+use crate::rig::{DrawItem, PartId, Rig};
 
 /// Загруженные изображения по ключу `Part::sprite`.
 pub type SpriteLib = HashMap<String, RgbaImage>;
@@ -42,11 +43,21 @@ pub fn state_bounds(rig: &Rig, si: Option<usize>, frames: u32, sprites: &SpriteL
     let mut min = Vec2::splat(f32::INFINITY);
     let mut max = Vec2::splat(f32::NEG_INFINITY);
     for f in 0..frames.max(1) {
-        for item in rig.evaluate(state, f as f32) {
+        let items = rig.evaluate(state, f as f32);
+        for item in &items {
             let Some(img) = sprites.get(item.sprite) else { continue };
-            for c in quad_corners(item.world, Vec2::new(img.width() as f32, img.height() as f32)) {
+            let corners = quad_corners(item.world, Vec2::new(img.width() as f32, img.height() as f32));
+            for c in corners {
                 min = min.min(c);
                 max = max.max(c);
+            }
+            // тени выходят за силуэт: сдвиг плюс размытие
+            for owner in &item.shadows {
+                let (off, spread) = (owner.shadow.offset(), Vec2::splat(owner.shadow.spread()));
+                for c in corners {
+                    min = min.min(c + off - spread);
+                    max = max.max(c + off + spread);
+                }
             }
         }
     }
@@ -79,11 +90,216 @@ fn sample_premul(img: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
     out
 }
 
+fn sample_alpha(img: &RgbaImage, u: f32, v: f32) -> f32 {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let (x, y) = (u - 0.5, v - 0.5);
+    let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let a = |xi: i32, yi: i32| -> f32 {
+        if xi < 0 || yi < 0 || xi >= w || yi >= h {
+            0.0
+        } else {
+            img.get_pixel(xi as u32, yi as u32)[3] as f32 / 255.0
+        }
+    };
+    let top = a(x0, y0) + (a(x0 + 1, y0) - a(x0, y0)) * fx;
+    let bot = a(x0, y0 + 1) + (a(x0 + 1, y0 + 1) - a(x0, y0 + 1)) * fx;
+    top + (bot - top) * fy
+}
+
+/// Тень одной части: какие элементы списка образуют силуэт и перед каким её рисовать.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadowLayer {
+    pub owner: PartId,
+    pub shadow: DropShadow,
+    /// Индексы элементов списка отрисовки.
+    pub members: Vec<usize>,
+    /// Тень рисуется перед элементом с этим индексом (первым из `members`).
+    pub before: usize,
+}
+
+/// Тени списка отрисовки в порядке рисования (внешние раньше вложенных).
+pub fn shadow_layers(items: &[DrawItem<'_>]) -> Vec<ShadowLayer> {
+    let mut layers: Vec<ShadowLayer> = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        for o in &item.shadows {
+            match layers.iter_mut().find(|l| l.owner == o.part) {
+                Some(l) => l.members.push(i),
+                None => layers.push(ShadowLayer { owner: o.part, shadow: o.shadow, members: vec![i], before: i }),
+            }
+        }
+    }
+    layers
+}
+
+/// Готовая маска тени (альфа без учёта `opacity`) в пикселях пространства `view`.
+#[derive(Clone, Debug)]
+pub struct ShadowImage {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub alpha: Vec<f32>,
+}
+
+/// Радиус бокс-фильтра для трёх проходов, приближающих гаусс с `sigma`.
+fn box_radius(sigma: f32) -> usize {
+    if sigma <= 0.0 {
+        return 0;
+    }
+    let w = (4.0 * sigma * sigma + 1.0).sqrt();
+    ((w - 1.0) / 2.0).round().max(0.0) as usize
+}
+
+fn blur_line(line: &mut [f32], tmp: &mut [f32], r: usize) {
+    let n = line.len();
+    let norm = 1.0 / (2 * r + 1) as f32;
+    let mut sum: f32 = line[..=r.min(n - 1)].iter().sum();
+    for i in 0..n {
+        tmp[i] = sum * norm;
+        if i + r + 1 < n {
+            sum += line[i + r + 1];
+        }
+        if i >= r {
+            sum -= line[i - r];
+        }
+    }
+    line.copy_from_slice(&tmp[..n]);
+}
+
+/// Три прохода бокс-фильтра по строкам и столбцам; за краем — прозрачно.
+fn blur(buf: &mut [f32], w: usize, h: usize, r: usize) {
+    if r == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let mut tmp = vec![0.0f32; w.max(h)];
+    let mut col = vec![0.0f32; h];
+    for _ in 0..3 {
+        for row in buf.chunks_exact_mut(w) {
+            blur_line(row, &mut tmp, r);
+        }
+        for x in 0..w {
+            for y in 0..h {
+                col[y] = buf[y * w + x];
+            }
+            blur_line(&mut col, &mut tmp, r);
+            for y in 0..h {
+                buf[y * w + x] = col[y];
+            }
+        }
+    }
+}
+
+/// Рисует силуэт тени. `clip` — размер кадра: всё, что дальше от него, чем размытие, не считается.
+pub fn render_shadow(items: &[DrawItem<'_>], layer: &ShadowLayer, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<ShadowImage> {
+    let scale = view.matrix2.determinant().abs().sqrt();
+    let sh = &layer.shadow;
+    let view_s = Affine2::from_translation(view.matrix2 * sh.offset()) * view;
+    let r = box_radius(sh.blur.max(0.0) * scale * 0.5);
+    let margin = (3 * r + 1) as f32;
+
+    let mut lo = Vec2::splat(f32::INFINITY);
+    let mut hi = Vec2::splat(f32::NEG_INFINITY);
+    for &i in &layer.members {
+        let Some(img) = sprites.get(items[i].sprite) else { continue };
+        for c in quad_corners(view_s * items[i].world, Vec2::new(img.width() as f32, img.height() as f32)) {
+            lo = lo.min(c);
+            hi = hi.max(c);
+        }
+    }
+    if !lo.x.is_finite() {
+        return None;
+    }
+    lo = (lo - Vec2::splat(margin)).floor();
+    hi = (hi + Vec2::splat(margin)).ceil();
+    if let Some((w, h)) = clip {
+        lo = lo.max(Vec2::splat(-margin));
+        hi = hi.min(Vec2::new(w as f32, h as f32) + Vec2::splat(margin));
+    }
+    if hi.x <= lo.x || hi.y <= lo.y {
+        return None;
+    }
+    let (w, h) = ((hi.x - lo.x) as u32, (hi.y - lo.y) as u32);
+    if (w as u64) * (h as u64) > 64_000_000 {
+        return None;
+    }
+
+    let mut alpha = vec![0.0f32; (w * h) as usize];
+    let to_buf = Affine2::from_translation(-lo) * view_s;
+    let buf_to_world = to_buf.inverse();
+    for &i in &layer.members {
+        let item = &items[i];
+        let Some(img) = sprites.get(item.sprite) else { continue };
+        let m = to_buf * item.world;
+        if m.matrix2.determinant().abs() < 1e-8 {
+            continue;
+        }
+        let inv = m.inverse();
+        let corners = quad_corners(m, Vec2::new(img.width() as f32, img.height() as f32));
+        let a = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
+        let b = corners
+            .iter()
+            .fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c))
+            .ceil()
+            .min(Vec2::new(w as f32, h as f32));
+        for y in a.y as u32..b.y as u32 {
+            for x in a.x as u32..b.x as u32 {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let src = inv.transform_point2(p);
+                let mut s = sample_alpha(img, src.x, src.y) * item.color.alpha;
+                if s <= 0.0 {
+                    continue;
+                }
+                if !item.masks.is_empty() {
+                    s *= crate::effects::mask_factor(&item.masks, buf_to_world.transform_point2(p));
+                }
+                let d = &mut alpha[(y * w + x) as usize];
+                *d = s + *d * (1.0 - s);
+            }
+        }
+    }
+    blur(&mut alpha, w as usize, h as usize, r);
+    Some(ShadowImage { x: lo.x as i32, y: lo.y as i32, w, h, alpha })
+}
+
+/// Накладывает тень на премультиплицированный буфер `w×h`.
+fn composite_shadow(acc: &mut [[f32; 4]], w: u32, h: u32, img: &ShadowImage, sh: &DropShadow) {
+    let c = sh.color.map(|v| v as f32 / 255.0);
+    let op = sh.opacity.clamp(0.0, 1.0);
+    for sy in 0..img.h as i32 {
+        let y = img.y + sy;
+        if y < 0 || y >= h as i32 {
+            continue;
+        }
+        for sx in 0..img.w as i32 {
+            let x = img.x + sx;
+            if x < 0 || x >= w as i32 {
+                continue;
+            }
+            let a = img.alpha[(sy as u32 * img.w + sx as u32) as usize] * op;
+            if a <= 0.0 {
+                continue;
+            }
+            let d = &mut acc[(y as u32 * w + x as u32) as usize];
+            let s = [c[0] * a, c[1] * a, c[2] * a, a];
+            for i in 0..4 {
+                d[i] = s[i] + d[i] * (1.0 - a);
+            }
+        }
+    }
+}
+
 /// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра.
 pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, w: u32, h: u32) -> RgbaImage {
     let mut acc = vec![[0.0f32; 4]; (w * h) as usize];
     let view_inv = view.inverse();
-    for item in items {
+    let layers = shadow_layers(items);
+    for (index, item) in items.iter().enumerate() {
+        for layer in layers.iter().filter(|l| l.before == index) {
+            if let Some(img) = render_shadow(items, layer, sprites, view, Some((w, h))) {
+                composite_shadow(&mut acc, w, h, &img, &layer.shadow);
+            }
+        }
         let Some(img) = sprites.get(item.sprite) else { continue };
         let m = view * item.world;
         if m.matrix2.determinant().abs() < 1e-8 {
@@ -266,5 +482,39 @@ mod tests {
         assert_eq!(sheet.width(), meta.frame_width * 2);
         // первый кадр: квадрат в левом верхнем углу (с отступом)
         assert_eq!(sheet.get_pixel(3, 3)[3], 255);
+    }
+
+    #[test]
+    fn drop_shadow() {
+        let mut rig = Rig::default();
+        let group = rig.add_part("group", None, Vec2::ZERO, None);
+        let id = rig.add_part("box", Some("box".into()), Vec2::ZERO, Some(group));
+        rig.parts[id].base.pos = Vec2::ZERO;
+        rig.parts[group].effect.shadow =
+            DropShadow { on: true, color: [0, 0, 255], opacity: 1.0, angle: 0.0, distance: 4.0, blur: 0.0 };
+        let mut lib = SpriteLib::new();
+        lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
+
+        let items = rig.evaluate(None, 0.0);
+        assert_eq!(shadow_layers(&items).len(), 1);
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 12, 4);
+        // сам спрайт поверх тени, справа — синяя тень, ещё дальше пусто
+        assert_eq!(img.get_pixel(2, 1).0, [255, 0, 0, 255]);
+        assert_eq!(img.get_pixel(6, 1).0, [0, 0, 255, 255]);
+        assert_eq!(img.get_pixel(10, 1)[3], 0);
+
+        // размытие расплывается за край, а площадь сохраняется
+        rig.parts[group].effect.shadow.blur = 4.0;
+        let items = rig.evaluate(None, 0.0);
+        let layer = &shadow_layers(&items)[0];
+        let sh = render_shadow(&items, layer, &lib, Affine2::IDENTITY, None).unwrap();
+        let total: f32 = sh.alpha.iter().sum();
+        assert!((total - 16.0).abs() < 0.1, "{total}");
+        assert!(sh.x < 4 - 2);
+
+        // при обрезке по содержимому экспорт захватывает тень
+        rig.states.push(State::new("s", 1));
+        let (min, max) = state_bounds(&rig, Some(0), 1, &lib).unwrap();
+        assert!(max.x >= 4.0 + 4.0 + 6.0 - 0.5 && min.x <= -6.0 + 4.0 + 0.5, "{min} {max}");
     }
 }

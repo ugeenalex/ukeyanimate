@@ -24,6 +24,41 @@ impl Default for GradientMask {
     }
 }
 
+/// Тень от слоя: силуэт части вместе с содержимым, сдвинутый, размытый и залитый цветом.
+/// Рисуется под первым элементом поддерева в порядке отрисовки.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DropShadow {
+    pub on: bool,
+    pub color: [u8; 3],
+    /// 0..1
+    pub opacity: f32,
+    /// Направление в мировых координатах, радианы: 0 — вправо, π/2 — вниз.
+    pub angle: f32,
+    /// Сдвиг в мировых пикселях.
+    pub distance: f32,
+    /// Размытие в пикселях (≈ 2σ гауссова размытия), 0 — резкая тень.
+    pub blur: f32,
+}
+
+impl Default for DropShadow {
+    fn default() -> Self {
+        Self { on: false, color: [0, 0, 0], opacity: 0.5, angle: std::f32::consts::FRAC_PI_4, distance: 6.0, blur: 6.0 }
+    }
+}
+
+impl DropShadow {
+    /// Сдвиг тени в мире.
+    pub fn offset(&self) -> Vec2 {
+        Vec2::from_angle(self.angle) * self.distance
+    }
+
+    /// Насколько размытие расширяет силуэт (≈ 3σ).
+    pub fn spread(&self) -> f32 {
+        self.blur.max(0.0) * 1.5
+    }
+}
+
 /// Маска, готовая к применению: мир → координаты владельца.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mask {
@@ -68,6 +103,7 @@ pub struct Effect {
     /// 0..1 — доля тона.
     pub tint_amount: f32,
     pub gradient: GradientMask,
+    pub shadow: DropShadow,
 }
 
 impl Default for Effect {
@@ -81,6 +117,7 @@ impl Default for Effect {
             tint: [255, 80, 80],
             tint_amount: 0.0,
             gradient: GradientMask::default(),
+            shadow: DropShadow::default(),
         }
     }
 }
@@ -99,7 +136,7 @@ impl Effect {
 
     pub fn is_identity(&self) -> bool {
         let a = self.active();
-        (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && !self.gradient.on
+        (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && !self.gradient.on && !self.shadow.on
     }
 
     /// Старые проекты без галочек: включаем то, что уже задано.

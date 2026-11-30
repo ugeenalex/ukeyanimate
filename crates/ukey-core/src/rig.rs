@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use slotmap::{new_key_type, SecondaryMap, SlotMap};
 
 use crate::anim::PartTracks;
-use crate::effects::{ColorXform, Effect, FxOffset, Mask};
+use crate::effects::{ColorXform, DropShadow, Effect, FxOffset, Mask};
 use crate::transform::{Offset, Transform};
 
 new_key_type! {
@@ -119,6 +119,24 @@ pub struct DrawItem<'a> {
     pub color: ColorXform,
     /// Градиентные маски части и её родителей.
     pub masks: Vec<Mask>,
+    /// Тени, в силуэт которых входит элемент: от внешней части к самой части.
+    pub shadows: Vec<ShadowOwner>,
+}
+
+/// Часть с включённой тенью, в поддереве которой лежит элемент.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowOwner {
+    pub part: PartId,
+    pub shadow: DropShadow,
+}
+
+/// Что наследуется при обходе дерева.
+struct Visit {
+    id: PartId,
+    world: Affine2,
+    color: ColorXform,
+    masks: Vec<Mask>,
+    shadows: Vec<ShadowOwner>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -338,9 +356,13 @@ impl Rig {
     /// Итоговый список отрисовки (от дальнего к ближнему). Общий для вьюпорта, onion skin и экспорта.
     pub fn evaluate<'a>(&'a self, state: Option<&'a State>, frame: f32) -> Vec<DrawItem<'a>> {
         let mut out: Vec<(i32, usize, DrawItem<'a>)> = Vec::with_capacity(self.parts.len());
-        let mut stack: Vec<(PartId, Affine2, ColorXform, Vec<Mask>)> =
-            self.roots.iter().rev().map(|r| (*r, Affine2::IDENTITY, ColorXform::IDENTITY, Vec::new())).collect();
-        while let Some((id, parent, parent_color, mut masks)) = stack.pop() {
+        let mut stack: Vec<Visit> = self
+            .roots
+            .iter()
+            .rev()
+            .map(|r| Visit { id: *r, world: Affine2::IDENTITY, color: ColorXform::IDENTITY, masks: Vec::new(), shadows: Vec::new() })
+            .collect();
+        while let Some(Visit { id, world: parent, color: parent_color, mut masks, mut shadows }) = stack.pop() {
             // Невидимая часть скрывает и потомков — как у слоёв в редакторах.
             if !self.visible_of(id, state) {
                 continue;
@@ -350,18 +372,22 @@ impl Rig {
             let color = ColorXform::then_parent(&self.effect_of(id, state, frame).xform(), &parent_color);
             let g = part.effect.gradient;
             let own = g.on.then(|| Mask { world_to_local: world.inverse(), from: g.from, to: g.to });
+            if part.effect.shadow.on {
+                shadows.push(ShadowOwner { part: id, shadow: part.effect.shadow });
+            }
             let sprite = self.sprite_of(id, state);
             if let Some(sprite) = sprite.filter(|_| color.alpha > 0.0) {
                 let mut item_masks = masks.clone();
                 item_masks.extend(own);
                 let order = out.len();
-                out.push((self.z_of(id, state), order, DrawItem { part: id, sprite, world, color, masks: item_masks }));
+                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, shadows: shadows.clone() };
+                out.push((self.z_of(id, state), order, item));
             }
             // детям маска передаётся, если это группа или так задано
             if g.affect_children || sprite.is_none() {
                 masks.extend(own);
             }
-            stack.extend(part.children.iter().rev().map(|c| (*c, world, color, masks.clone())));
+            stack.extend(part.children.iter().rev().map(|c| Visit { id: *c, world, color, masks: masks.clone(), shadows: shadows.clone() }));
         }
         out.sort_by_key(|(z, order, _)| (*z, *order));
         out.into_iter().map(|(_, _, d)| d).collect()

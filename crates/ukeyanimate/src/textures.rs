@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use ukey_core::export::SpriteLib;
 use ukey_core::project::resolve;
 use ukey_core::Rig;
 
@@ -17,6 +18,8 @@ pub struct TextureCache {
     failed: HashSet<String>,
     /// Белые силуэты (rgb = 1, альфа исходника) — для аддитивного прохода эффектов.
     silhouettes: HashMap<String, egui::TextureHandle>,
+    /// Картинки в памяти для CPU-расчётов во вьюпорте (тени); грузятся по требованию.
+    cpu: SpriteLib,
 }
 
 impl TextureCache {
@@ -62,12 +65,25 @@ impl TextureCache {
         Some(id)
     }
 
+    /// Библиотека изображений, в которой гарантированно есть `keys` (если файлы читаются).
+    pub fn cpu_lib<'a>(&mut self, dir: Option<&Path>, keys: impl IntoIterator<Item = &'a str>) -> &SpriteLib {
+        for key in keys {
+            if !self.cpu.contains_key(key) && !self.failed.contains(key) {
+                if let Ok(img) = image::open(resolve(dir, key)) {
+                    self.cpu.insert(key.to_owned(), img.to_rgba8());
+                }
+            }
+        }
+        &self.cpu
+    }
+
     /// Выгружает текстуры, на которые больше никто не ссылается.
     pub fn prune(&mut self, rig: &Rig) {
         let used = used_sprites(rig);
         self.loaded.retain(|k, _| used.contains(k.as_str()));
         self.failed.retain(|k| used.contains(k.as_str()));
         self.silhouettes.retain(|k, _| used.contains(k.as_str()));
+        self.cpu.retain(|k, _| used.contains(k.as_str()));
     }
 
     /// Полная перезагрузка (например, после правки PNG во внешнем редакторе).
@@ -75,6 +91,7 @@ impl TextureCache {
         self.loaded.clear();
         self.failed.clear();
         self.silhouettes.clear();
+        self.cpu.clear();
     }
 }
 

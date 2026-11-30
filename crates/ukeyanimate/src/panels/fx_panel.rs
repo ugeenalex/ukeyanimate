@@ -20,6 +20,7 @@ fn label(tab: FxTab) -> &'static str {
         FxTab::Brightness => "Яркость",
         FxTab::Tint => "Тон",
         FxTab::Gradient => "Градиентная прозрачность",
+        FxTab::Shadow => "Тень",
     }
 }
 
@@ -29,6 +30,7 @@ fn enabled(e: &Effect, tab: FxTab) -> bool {
         FxTab::Brightness => e.brightness_on,
         FxTab::Tint => e.tint_on,
         FxTab::Gradient => e.gradient.on,
+        FxTab::Shadow => e.shadow.on,
     }
 }
 
@@ -38,6 +40,7 @@ fn set_enabled(e: &mut Effect, tab: FxTab, on: bool) {
         FxTab::Brightness => e.brightness_on = on,
         FxTab::Tint => e.tint_on = on,
         FxTab::Gradient => e.gradient.on = on,
+        FxTab::Shadow => e.shadow.on = on,
     }
 }
 
@@ -67,7 +70,7 @@ pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
     list.add_space(4.0);
     egui::ScrollArea::vertical().id_salt("fx-list").auto_shrink([false, false]).show(&mut list, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        for tab in [FxTab::Alpha, FxTab::Brightness, FxTab::Tint, FxTab::Gradient] {
+        for tab in [FxTab::Alpha, FxTab::Brightness, FxTab::Tint, FxTab::Gradient, FxTab::Shadow] {
             let mut e = doc.project.rig.parts[id].effect;
             let on = enabled(&e, tab);
             let selected = doc.fx_tab == tab;
@@ -184,6 +187,41 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 });
             }
         }
+        FxTab::Shadow => {
+            ui.label(egui::RichText::new("Тень слоя вместе с содержимым").color(theme::TEXT_WEAK));
+            pct(ui, "Непрозрачность", &mut e.shadow.opacity, 0.0, 100.0, doc);
+            row(ui, "Цвет", |ui| {
+                let r = ui.color_edit_button_srgb(&mut e.shadow.color);
+                if r.clicked() {
+                    doc.checkpoint();
+                }
+                changed |= r.changed();
+            });
+            row(ui, "Направление", |ui| {
+                let r = angle_dial(ui, &mut e.shadow.angle);
+                track(doc, &r);
+                changed |= r.changed();
+                let mut deg = e.shadow.angle.to_degrees().rem_euclid(360.0);
+                ui.spacing_mut().slider_width = (slider_w - 48.0).max(40.0);
+                let r = ui.add(egui::Slider::new(&mut deg, 0.0..=360.0).suffix("°").fixed_decimals(0));
+                track(doc, &r);
+                if r.changed() {
+                    e.shadow.angle = deg.to_radians();
+                    changed = true;
+                }
+            });
+            for (name, v, hi) in [("Расстояние", &mut e.shadow.distance, 100.0), ("Размытие", &mut e.shadow.blur, 50.0)] {
+                row(ui, name, |ui| {
+                    ui.spacing_mut().slider_width = slider_w;
+                    let r = ui.add(egui::Slider::new(v, 0.0..=hi).suffix(" px").fixed_decimals(0).clamping(egui::SliderClamping::Never));
+                    track(doc, &r);
+                    if r.changed() {
+                        *v = v.max(0.0);
+                        changed = true;
+                    }
+                });
+            }
+        }
     }
     if changed {
         doc.project.rig.parts[id].effect = e;
@@ -202,4 +240,35 @@ fn preset(doc: &Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartI
     };
     let extent = (half * dir.abs()).length();
     ukey_core::GradientMask { on: true, from: center, to: center + dir * extent, affect_children: false }
+}
+
+/// Круглый регулятор направления: тянуть или щёлкнуть в сторону, куда падает тень.
+fn angle_dial(ui: &mut Ui, angle: &mut f32) -> egui::Response {
+    let size = 26.0;
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click_and_drag());
+    let c = rect.center();
+    if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
+        let d = p - c;
+        if d.length() > 2.0 {
+            let a = d.y.atan2(d.x);
+            // с Shift — шагом 15°
+            let a = if ui.input(|i| i.modifiers.shift) {
+                let step = 15f32.to_radians();
+                (a / step).round() * step
+            } else {
+                a
+            };
+            if (a - *angle).abs() > 1e-5 {
+                *angle = a;
+                resp.mark_changed();
+            }
+        }
+    }
+    let r = size * 0.5 - 1.0;
+    let p = ui.painter();
+    p.circle(c, r, theme::FIELD, egui::Stroke::new(1.0, Color32::from_gray(80)));
+    let tip = c + egui::vec2(angle.cos(), angle.sin()) * (r - 3.0);
+    p.line_segment([c, tip], egui::Stroke::new(2.0, theme::TEXT));
+    p.circle_filled(tip, 2.5, theme::TEXT);
+    resp.on_hover_text("Куда падает тень (Shift — шаг 15°)")
 }
