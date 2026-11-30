@@ -27,6 +27,20 @@ pub const BASE: ImageSource<'static> = egui::include_image!("../assets/icons/tem
 pub const STATE: ImageSource<'static> = egui::include_image!("../assets/icons/keyframes.svg");
 pub const KEY: ImageSource<'static> = egui::include_image!("../assets/icons/keyframe.svg");
 
+pub const ORIGIN_BOTTOM: ImageSource<'static> = egui::include_image!("../assets/icons/align-box-bottom-center.svg");
+pub const ORIGIN_CENTER: ImageSource<'static> = egui::include_image!("../assets/icons/align-box-center-middle.svg");
+pub const ORIGIN_CORNER: ImageSource<'static> = egui::include_image!("../assets/icons/align-box-left-top.svg");
+pub const ALIGN_LEFT: ImageSource<'static> = egui::include_image!("../assets/icons/layout-align-left.svg");
+pub const ALIGN_HCENTER: ImageSource<'static> = egui::include_image!("../assets/icons/layout-align-center.svg");
+pub const ALIGN_RIGHT: ImageSource<'static> = egui::include_image!("../assets/icons/layout-align-right.svg");
+pub const ALIGN_TOP: ImageSource<'static> = egui::include_image!("../assets/icons/layout-align-top.svg");
+pub const ALIGN_VCENTER: ImageSource<'static> = egui::include_image!("../assets/icons/layout-align-middle.svg");
+pub const ALIGN_BOTTOM: ImageSource<'static> = egui::include_image!("../assets/icons/layout-align-bottom.svg");
+pub const DISTRIBUTE_H: ImageSource<'static> = egui::include_image!("../assets/icons/layout-distribute-horizontal.svg");
+pub const DISTRIBUTE_V: ImageSource<'static> = egui::include_image!("../assets/icons/layout-distribute-vertical.svg");
+pub const FOLDER_OPEN: ImageSource<'static> = egui::include_image!("../assets/icons/folder-open.svg");
+pub const EXPORT: ImageSource<'static> = egui::include_image!("../assets/icons/file-export.svg");
+pub const RESET: ImageSource<'static> = egui::include_image!("../assets/icons/restore.svg");
 pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {
     Image::new(src).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(ui.visuals().text_color())
 }

@@ -25,7 +25,11 @@ pub struct SheetMeta {
     pub rows: u32,
     /// Положение мирового (0,0) внутри кадра — используйте как offset/pivot в движке.
     pub origin: [f32; 2],
+    /// Лист спрайтов: имя файла сетки; для отдельных кадров — пусто.
     pub image: String,
+    /// Отдельные кадры: пути к файлам относительно JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<String>,
 }
 
 fn quad_corners(world: Affine2, size: Vec2) -> [Vec2; 4] {
@@ -124,15 +128,25 @@ pub enum ExportArea {
     Rect { min: Vec2, width: u32, height: u32 },
 }
 
+/// Раскладка результата.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportLayout {
+    /// Все кадры одной сеткой в один PNG.
+    #[default]
+    SpriteSheet,
+    /// Каждый кадр — отдельный PNG в папке состояния.
+    Frames,
+}
+
 #[derive(Clone, Debug)]
 pub struct ExportOptions {
     pub area: ExportArea,
-    pub write_frames: bool,
+    pub layout: ExportLayout,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { area: ExportArea::Trim { padding: 2 }, write_frames: false }
+        Self { area: ExportArea::Trim { padding: 2 }, layout: ExportLayout::SpriteSheet }
     }
 }
 
@@ -153,28 +167,40 @@ pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir
         }
     };
 
-    let columns = (frames as f32).sqrt().ceil() as u32;
-    let rows = frames.div_ceil(columns);
-    let mut sheet = RgbaImage::new(fw * columns, fh * rows);
+    let sheet_mode = opts.layout == ExportLayout::SpriteSheet;
+    let (columns, rows) = if sheet_mode {
+        let c = (frames as f32).sqrt().ceil() as u32;
+        (c, frames.div_ceil(c))
+    } else {
+        (1, 1)
+    };
+    let mut sheet = if sheet_mode { RgbaImage::new(fw * columns, fh * rows) } else { RgbaImage::new(1, 1) };
 
     let name = sanitize(&state.name);
     std::fs::create_dir_all(out_dir)?;
     let frames_dir = out_dir.join(&name);
-    if opts.write_frames {
+    if !sheet_mode {
         std::fs::create_dir_all(&frames_dir)?;
     }
 
+    let mut frame_files = Vec::new();
     for f in 0..frames {
         let items = rig.evaluate(Some(state), f as f32);
         let img = render_items(&items, sprites, view, fw, fh);
-        image::imageops::overlay(&mut sheet, &img, ((f % columns) * fw) as i64, ((f / columns) * fh) as i64);
-        if opts.write_frames {
-            img.save(frames_dir.join(format!("{f:04}.png")))?;
+        if sheet_mode {
+            image::imageops::overlay(&mut sheet, &img, ((f % columns) * fw) as i64, ((f / columns) * fh) as i64);
+        } else {
+            // нумерация с 1, как в таймлайне
+            let file = format!("{name}_{:04}.png", f + 1);
+            img.save(frames_dir.join(&file))?;
+            frame_files.push(format!("{name}/{file}"));
         }
     }
 
-    let image_name = format!("{name}.png");
-    sheet.save(out_dir.join(&image_name)).context("не удалось сохранить спрайтшит")?;
+    let image_name = if sheet_mode { format!("{name}.png") } else { String::new() };
+    if sheet_mode {
+        sheet.save(out_dir.join(&image_name)).context("не удалось сохранить лист спрайтов")?;
+    }
     let origin = view.transform_point2(Vec2::ZERO);
     let meta = SheetMeta {
         state: state.name.clone(),
@@ -187,6 +213,7 @@ pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir
         rows,
         origin: [origin.x, origin.y],
         image: image_name,
+        frames: frame_files,
     };
     std::fs::write(out_dir.join(format!("{name}.json")), serde_json::to_string_pretty(&meta)?)?;
     Ok(meta)
@@ -219,7 +246,11 @@ mod tests {
         lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
         let dir = std::env::temp_dir().join("ukey_export_test");
         let meta = export_state(&rig, 0, 12, &lib, &dir, &ExportOptions::default()).unwrap();
-        let canvas = ExportOptions { area: ExportArea::Rect { min: Vec2::new(-8.0, -8.0), width: 32, height: 16 }, write_frames: false };
+        let canvas = ExportOptions { area: ExportArea::Rect { min: Vec2::new(-8.0, -8.0), width: 32, height: 16 }, layout: ExportLayout::SpriteSheet };
+        let frames_opts = ExportOptions { layout: ExportLayout::Frames, ..ExportOptions::default() };
+        let m3 = export_state(&rig, 0, 12, &lib, &dir.join("frames"), &frames_opts).unwrap();
+        assert_eq!(m3.frames.len(), 4);
+        assert!(dir.join("frames/move/move_0001.png").exists());
         let m2 = export_state(&rig, 0, 12, &lib, &dir.join("canvas"), &canvas).unwrap();
         assert_eq!((m2.frame_width, m2.frame_height), (32, 16));
         assert_eq!(m2.origin, [8.0, 8.0]);

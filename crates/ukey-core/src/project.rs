@@ -56,6 +56,11 @@ pub struct Project {
     pub export_canvas: bool,
     #[serde(default)]
     pub guides: Guides,
+    /// Последняя папка экспорта (относительно файла проекта, если внутри него).
+    #[serde(default)]
+    pub export_dir: Option<String>,
+    #[serde(default)]
+    pub export_layout: crate::export::ExportLayout,
     pub rig: Rig,
 }
 
@@ -65,7 +70,7 @@ fn default_true() -> bool {
 
 impl Default for Project {
     fn default() -> Self {
-        Self { version: FORMAT_VERSION, fps: 12, canvas: Canvas::default(), export_canvas: true, guides: Guides::default(), rig: Rig::default() }
+        Self { version: FORMAT_VERSION, fps: 12, canvas: Canvas::default(), export_canvas: true, guides: Guides::default(), export_dir: None, export_layout: Default::default(), rig: Rig::default() }
     }
 }
 

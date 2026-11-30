@@ -462,6 +462,18 @@ impl Document {
         }
     }
 
+    /// Удаляет ключи и переопределения: состояние снова совпадает с эталоном.
+    pub fn reset_state(&mut self, si: usize) {
+        let Some(st) = self.project.rig.states.get(si) else { return };
+        if st.tracks.is_empty() && st.overrides.is_empty() {
+            return;
+        }
+        self.checkpoint();
+        let st = &mut self.project.rig.states[si];
+        st.tracks.clear();
+        st.overrides.clear();
+    }
+
     pub fn delete_state(&mut self) {
         if let Some(si) = self.state {
             self.checkpoint();
@@ -474,14 +486,31 @@ impl Document {
 
     // ---------- экспорт ----------
 
-    pub fn export_options(&self, write_frames: bool, padding: u32) -> ExportOptions {
+    pub fn export_options(&self, padding: u32) -> ExportOptions {
         let c = self.project.canvas;
         let area = if self.project.export_canvas {
             ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height }
         } else {
             ExportArea::Trim { padding }
         };
-        ExportOptions { area, write_frames }
+        ExportOptions { area, layout: self.project.export_layout }
+    }
+
+    /// Папка экспорта: сохранённая в проекте или `export` рядом с файлом проекта.
+    pub fn export_dir(&self) -> Option<PathBuf> {
+        match (&self.project.export_dir, self.dir()) {
+            (Some(d), dir) => Some(resolve(dir, d)),
+            (None, Some(dir)) => Some(dir.join("export")),
+            (None, None) => None,
+        }
+    }
+
+    pub fn set_export_dir(&mut self, path: &Path) {
+        let key = self.sprite_key(path);
+        if self.project.export_dir.as_deref() != Some(key.as_str()) {
+            self.project.export_dir = Some(key);
+            self.dirty = true;
+        }
     }
 }
 

@@ -25,7 +25,7 @@ pub enum JobResult {
     SavePicked(Option<PathBuf>, After),
     ImportPicked(Vec<PathBuf>),
     ReplacePicked { part: PartId, state: Option<usize>, path: Option<PathBuf> },
-    ExportPicked { dir: Option<PathBuf>, only: Option<usize> },
+    ExportFolderPicked(Option<PathBuf>),
     ExportDone(Result<(usize, PathBuf), String>),
 }
 
@@ -96,9 +96,9 @@ impl Jobs {
         self.spawn(move || JobResult::ReplacePicked { part, state, path: d.pick_file() });
     }
 
-    pub fn pick_export_dir(&mut self, dir: Option<&Path>, only: Option<usize>) {
+    pub fn pick_export_dir(&mut self, dir: Option<&Path>) {
         let d = Self::dialog(dir);
-        self.spawn(move || JobResult::ExportPicked { dir: d.pick_folder(), only });
+        self.spawn(move || JobResult::ExportFolderPicked(d.pick_folder()));
     }
 
     /// Экспорт по снимку проекта: пользователь может продолжать работу.

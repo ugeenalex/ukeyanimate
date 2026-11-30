@@ -2,6 +2,7 @@ use glam::Vec2;
 use ukey_core::{Easing, PartId};
 
 use super::guides::ViewSettings;
+use crate::align::{self, Align, AlignTo};
 use crate::document::Document;
 use crate::icons;
 use crate::textures::TextureCache;
@@ -16,11 +17,13 @@ pub enum InspectorAction {
 pub struct InspectorState {
     /// Пропорциональный масштаб (замок у полей Scale).
     pub scale_lock: bool,
+    /// Относительно чего выравнивать.
+    pub align_to: AlignTo,
 }
 
 impl Default for InspectorState {
     fn default() -> Self {
-        Self { scale_lock: true }
+        Self { scale_lock: true, align_to: AlignTo::Canvas }
     }
 }
 
@@ -66,7 +69,13 @@ pub fn ui(
             transform_rows(ui, doc, tex, &ctx, id, st);
             misc_rows(ui, doc, id);
         });
-    } else if let Some(si) = doc.state {
+    }
+    if n >= 1 {
+        align_section(ui, doc, tex, &ctx, st);
+        return action;
+    }
+    // части не выбраны — свойства состояния или эталона
+    if let Some(si) = doc.state {
         let title = format!("Состояние: {}", doc.project.rig.states[si].name);
         widgets::section(ui, "sec-state", &title, |ui| {
             let mut name = doc.project.rig.states[si].name.clone();
@@ -315,8 +324,13 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
         }
     });
     row(ui, "", |ui| {
-        for (label, x, y) in [("низ-центр", 0.5, 1.0), ("центр", 0.5, 0.5), ("угол", 0.0, 0.0)] {
-            if ui.button(label).clicked() {
+        let presets = [
+            (icons::ORIGIN_BOTTOM, "Низ по центру — ноги персонажа", 0.5, 1.0),
+            (icons::ORIGIN_CENTER, "Центр холста", 0.5, 0.5),
+            (icons::ORIGIN_CORNER, "Левый верхний угол", 0.0, 0.0),
+        ];
+        for (src, hint, x, y) in presets {
+            if icons::button(ui, src, hint).clicked() {
                 doc.checkpoint();
                 c.origin = Vec2::new((c.width as f32 * x).round(), (c.height as f32 * y).round());
                 changed = true;
@@ -337,4 +351,44 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
         doc.project.export_canvas = export_canvas;
         doc.dirty = true;
     }
+}
+
+fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, st: &mut InspectorState) {
+    widgets::section(ui, "sec-align", "Выравнивание", |ui| {
+        row(ui, "Относительно", |ui| {
+            egui::ComboBox::from_id_salt("align-to").width(160.0).selected_text(st.align_to.label()).show_ui(ui, |ui| {
+                for t in AlignTo::ALL {
+                    ui.selectable_value(&mut st.align_to, t, t.label());
+                }
+            });
+        });
+        let to = st.align_to;
+        let mut run: Option<Align> = None;
+        let mut buttons = |ui: &mut egui::Ui, list: &[(Align, egui::ImageSource<'static>, &str)]| {
+            for (op, src, hint) in list {
+                if icons::enabled_button(ui, align::available(doc, to, *op), src.clone(), hint).clicked() {
+                    run = Some(*op);
+                }
+            }
+        };
+        row(ui, "Гориз.", |ui| {
+            buttons(ui, &[
+                (Align::Left, icons::ALIGN_LEFT, "По левому краю"),
+                (Align::HCenter, icons::ALIGN_HCENTER, "По центру"),
+                (Align::Right, icons::ALIGN_RIGHT, "По правому краю"),
+                (Align::DistributeH, icons::DISTRIBUTE_H, "Распределить по горизонтали"),
+            ]);
+        });
+        row(ui, "Верт.", |ui| {
+            buttons(ui, &[
+                (Align::Top, icons::ALIGN_TOP, "По верхнему краю"),
+                (Align::VCenter, icons::ALIGN_VCENTER, "По середине"),
+                (Align::Bottom, icons::ALIGN_BOTTOM, "По нижнему краю"),
+                (Align::DistributeV, icons::DISTRIBUTE_V, "Распределить по вертикали"),
+            ]);
+        });
+        if let Some(op) = run {
+            align::apply(doc, tex, ctx, op, to);
+        }
+    });
 }

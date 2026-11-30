@@ -6,7 +6,9 @@ use crate::document::Document;
 use crate::jobs::{After, JobResult, Jobs};
 use crate::panels::hierarchy::{self, HierarchyAction};
 use crate::panels::inspector::{self, InspectorAction, InspectorState};
+use crate::icons;
 use crate::settings::{Settings, UI_SCALES};
+use ukey_core::export::ExportLayout;
 use crate::{theme, widgets};
 use crate::panels::timeline::{self, Timeline};
 use crate::panels::viewport::{Onion, Viewport};
@@ -21,9 +23,17 @@ const SC_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::
 const SC_RULERS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
 const SC_GUIDES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Semicolon);
 const SC_SNAP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Semicolon);
+const SC_EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 const SC_SELECT_ALL: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::A);
 
 const SIDE_W: f32 = 260.0;
+
+/// Параметры окна экспорта, не хранящиеся в проекте.
+struct ExportDialog {
+    dir: String,
+    /// Все состояния или только текущее.
+    all: bool,
+}
 
 pub struct App {
     doc: Document,
@@ -35,7 +45,8 @@ pub struct App {
     settings: Settings,
     jobs: Jobs,
     trim_padding: u32,
-    write_frames: bool,
+    /// Открытое окно экспорта.
+    export_dialog: Option<ExportDialog>,
     status: Option<(String, bool)>,
     /// Отложенное действие, ждущее ответа «сохранить изменения?».
     pending: Option<After>,
@@ -60,7 +71,7 @@ impl App {
             settings,
             jobs: Jobs::new(cc.egui_ctx.clone()),
             trim_padding: 2,
-            write_frames: false,
+            export_dialog: None,
             status: None,
             pending: None,
             allow_close: false,
@@ -144,16 +155,89 @@ impl App {
         }
     }
 
-    fn export(&mut self, only_current: bool) {
+    fn open_export(&mut self) {
         if self.doc.project.rig.states.is_empty() {
             return self.error("Нет состояний для экспорта");
         }
-        let only = match (only_current, self.doc.state) {
-            (false, _) => None,
-            (true, Some(s)) => Some(s),
-            (true, None) => return self.error("Выберите состояние для экспорта"),
-        };
-        self.jobs.pick_export_dir(self.doc.dir(), only);
+        let dir = self.doc.export_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        self.export_dialog = Some(ExportDialog { dir, all: self.doc.state.is_none() });
+    }
+
+    fn run_export(&mut self, d: &ExportDialog) {
+        if d.dir.trim().is_empty() {
+            return self.error("Укажите папку для экспорта");
+        }
+        let out = PathBuf::from(d.dir.trim());
+        let only = if d.all { None } else { self.doc.state };
+        self.doc.set_export_dir(&out);
+        let opts = self.doc.export_options(self.trim_padding);
+        let dir = self.doc.dir().map(|p| p.to_path_buf());
+        self.jobs.export(self.doc.project.clone(), dir, out, only, opts);
+        self.info("Экспорт…");
+    }
+
+    fn export_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.export_dialog.take() else { return };
+        let (mut go, mut close) = (false, false);
+        let state_name = self.doc.current_state().map(|s| s.name.clone());
+        let n_states = self.doc.project.rig.states.len();
+        egui::Modal::new(egui::Id::unique("export-dialog")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            widgets::fit_fields(ui);
+            ui.label(egui::RichText::new("Экспорт").font(theme::title()));
+            ui.add_space(6.0);
+            let p = &mut self.doc.project;
+            widgets::row(ui, "Формат", |ui| {
+                ui.vertical(|ui| {
+                    ui.radio_value(&mut p.export_layout, ExportLayout::SpriteSheet, "Лист спрайтов (Sprite Sheet)")
+                        .on_hover_text("Все кадры одной сеткой в один PNG + JSON с размерами");
+                    ui.radio_value(&mut p.export_layout, ExportLayout::Frames, "Отдельные кадры (PNG Sequence)")
+                        .on_hover_text("Каждый кадр — отдельный PNG в папке состояния + JSON");
+                });
+            });
+            widgets::row(ui, "Состояния", |ui| {
+                ui.vertical(|ui| {
+                    match &state_name {
+                        Some(name) => {
+                            ui.radio_value(&mut d.all, false, format!("Текущее: {name}"));
+                        }
+                        None => {
+                            ui.add_enabled(false, egui::RadioButton::new(false, "Текущее (не выбрано)"));
+                            d.all = true;
+                        }
+                    }
+                    ui.radio_value(&mut d.all, true, format!("Все ({n_states})"));
+                });
+            });
+            widgets::row(ui, "Область", |ui| {
+                ui.checkbox(&mut p.export_canvas, "по холсту");
+                if !p.export_canvas {
+                    widgets::int(ui, &mut self.trim_padding, "отступ", " px", 0..=64, 110.0);
+                }
+            });
+            widgets::row(ui, "Папка", |ui| {
+                let w = ui.available_width() - 40.0;
+                ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(&mut d.dir).hint_text("путь к папке"));
+                if icons::button(ui, icons::FOLDER_OPEN, "Выбрать папку…").clicked() {
+                    let start = (!d.dir.is_empty()).then(|| PathBuf::from(&d.dir));
+                    self.jobs.pick_export_dir(start.as_deref().or(self.doc.dir()));
+                }
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if icons::button_text(ui, icons::EXPORT, "Экспортировать").clicked() {
+                    go = true;
+                }
+                if ui.button("Отмена").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if go {
+            self.run_export(&d);
+        } else if !close && !ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.export_dialog = Some(d);
+        }
     }
 
     fn handle_job(&mut self, r: JobResult) {
@@ -179,11 +263,10 @@ impl App {
                     Some(si) => self.doc.project.rig.states[si].override_mut(part).sprite = Some(key),
                 }
             }
-            JobResult::ExportPicked { dir: Some(out), only } => {
-                let opts = self.doc.export_options(self.write_frames, self.trim_padding);
-                let dir = self.doc.dir().map(|d| d.to_path_buf());
-                self.jobs.export(self.doc.project.clone(), dir, out, only, opts);
-                self.info("Экспорт…");
+            JobResult::ExportFolderPicked(Some(dir)) => {
+                if let Some(d) = &mut self.export_dialog {
+                    d.dir = dir.to_string_lossy().into_owned();
+                }
             }
             JobResult::ExportDone(Ok((n, out))) => self.info(format!("Экспортировано состояний: {n} в {}", out.display())),
             JobResult::ExportDone(Err(e)) => self.error(format!("Ошибка экспорта: {e}")),
@@ -208,6 +291,9 @@ impl App {
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_NEW)) {
             self.request(After::New);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_EXPORT)) {
+            self.open_export();
         }
         let vs = &mut self.viewport.settings;
         if ctx.input_mut(|i| i.consume_shortcut(&SC_RULERS)) {
@@ -316,18 +402,9 @@ impl App {
                     self.textures.clear();
                 }
                 ui.separator();
-                if ui.button("Экспорт текущего состояния…").clicked() {
-                    self.export(true);
+                if ui.button("Экспорт…   Ctrl+E").clicked() {
+                    self.open_export();
                 }
-                if ui.button("Экспорт всех состояний…").clicked() {
-                    self.export(false);
-                }
-                ui.checkbox(&mut self.doc.project.export_canvas, "Кадр = холст проекта");
-                ui.add_enabled(
-                    !self.doc.project.export_canvas,
-                    egui::DragValue::new(&mut self.trim_padding).range(0..=64).prefix("отступ при обрезке: ").suffix(" px"),
-                );
-                ui.checkbox(&mut self.write_frames, "Также отдельные PNG кадров");
                 ui.separator();
                 if ui.button("Выход").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -505,6 +582,7 @@ impl eframe::App for App {
         }
 
         self.confirm_dialog(&ctx);
+        self.export_window(&ctx);
         if self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
