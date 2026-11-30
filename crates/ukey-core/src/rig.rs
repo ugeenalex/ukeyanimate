@@ -121,6 +121,8 @@ pub struct DrawItem<'a> {
     pub masks: Vec<Mask>,
     /// Тени, в силуэт которых входит элемент: от внешней части к самой части.
     pub shadows: Vec<ShadowOwner>,
+    /// Итоговое размытие с учётом родителей, мировые пиксели (0 — резко).
+    pub blur: f32,
 }
 
 /// Часть с включённой тенью, в поддереве которой лежит элемент.
@@ -137,6 +139,7 @@ struct Visit {
     color: ColorXform,
     masks: Vec<Mask>,
     shadows: Vec<ShadowOwner>,
+    blur: f32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -360,16 +363,20 @@ impl Rig {
             .roots
             .iter()
             .rev()
-            .map(|r| Visit { id: *r, world: Affine2::IDENTITY, color: ColorXform::IDENTITY, masks: Vec::new(), shadows: Vec::new() })
+            .map(|r| Visit { id: *r, world: Affine2::IDENTITY, color: ColorXform::IDENTITY, masks: Vec::new(), shadows: Vec::new(), blur: 0.0 })
             .collect();
-        while let Some(Visit { id, world: parent, color: parent_color, mut masks, mut shadows }) = stack.pop() {
+        while let Some(Visit { id, world: parent, color: parent_color, mut masks, mut shadows, blur: parent_blur }) = stack.pop() {
             // Невидимая часть скрывает и потомков — как у слоёв в редакторах.
             if !self.visible_of(id, state) {
                 continue;
             }
             let part = &self.parts[id];
             let world = parent * self.local(id, state, frame).to_affine(part.pivot);
-            let color = ColorXform::then_parent(&self.effect_of(id, state, frame).xform(), &parent_color);
+            let effect = self.effect_of(id, state, frame);
+            let color = ColorXform::then_parent(&effect.xform(), &parent_color);
+            // размытия складываются как гауссы: σ² суммируются
+            let own_blur = effect.active().blur;
+            let blur = (parent_blur * parent_blur + own_blur * own_blur).sqrt();
             let g = part.effect.gradient;
             let own = g.on.then(|| Mask { world_to_local: world.inverse(), from: g.from, to: g.to });
             let sprite = self.sprite_of(id, state);
@@ -381,7 +388,7 @@ impl Rig {
                 let order = out.len();
                 let mut item_shadows = shadows.clone();
                 item_shadows.extend(own_shadow);
-                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, shadows: item_shadows };
+                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, shadows: item_shadows, blur };
                 out.push((self.z_of(id, state), order, item));
             }
             // детям маска передаётся, если это группа или так задано
@@ -392,7 +399,7 @@ impl Rig {
             if sh.children || sprite.is_none() {
                 shadows.extend(own_shadow);
             }
-            stack.extend(part.children.iter().rev().map(|c| Visit { id: *c, world, color, masks: masks.clone(), shadows: shadows.clone() }));
+            stack.extend(part.children.iter().rev().map(|c| Visit { id: *c, world, color, masks: masks.clone(), shadows: shadows.clone(), blur }));
         }
         out.sort_by_key(|(z, order, _)| (*z, *order));
         out.into_iter().map(|(_, _, d)| d).collect()

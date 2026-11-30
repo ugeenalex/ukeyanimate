@@ -7,16 +7,27 @@ use serde::{Deserialize, Serialize};
 
 pub const UI_SCALES: [f32; 7] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeKind {
+    #[default]
+    Dark,
+    Light,
+}
+
+pub use crate::i18n::Lang;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Масштаб интерфейса (zoom factor egui).
     pub ui_scale: f32,
+    pub theme: ThemeKind,
+    pub language: Lang,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { ui_scale: 1.0 }
+        Self { ui_scale: 1.0, theme: ThemeKind::Dark, language: Lang::from_env() }
     }
 }
 

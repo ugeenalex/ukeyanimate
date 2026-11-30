@@ -3,6 +3,8 @@
 mod align;
 mod app;
 mod document;
+mod en;
+mod i18n;
 mod icons;
 mod jobs;
 mod panels;

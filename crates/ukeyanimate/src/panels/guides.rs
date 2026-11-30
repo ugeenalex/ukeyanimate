@@ -197,8 +197,8 @@ fn tick_step(zoom: f32) -> f32 {
 }
 
 pub fn draw_rulers(painter: &egui::Painter, rect: Rect, view: Affine2, zoom: f32, pointer: Option<Pos2>) {
-    let bg = Color32::from_gray(24);
-    let fg = Color32::from_gray(140);
+    let bg = crate::theme::p().ruler_bg;
+    let fg = crate::theme::p().ruler_fg;
     let (top, left) = (top_ruler(rect), left_ruler(rect));
     painter.rect_filled(top, 0.0, bg);
     painter.rect_filled(left, 0.0, bg);

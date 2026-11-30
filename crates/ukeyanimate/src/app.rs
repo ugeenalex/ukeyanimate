@@ -8,12 +8,13 @@ use crate::panels::states;
 use crate::preview::Preview;
 use crate::panels::inspector::{self, InspectorAction, InspectorState};
 use crate::icons;
-use crate::settings::{Settings, UI_SCALES};
+use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
 use ukey_core::export::ExportLayout;
 use crate::{theme, widgets};
 use crate::panels::timeline::{self, Timeline, TimelineAction};
 use crate::panels::viewport::{Onion, Viewport};
 use crate::textures::TextureCache;
+use crate::i18n::tr;
 
 const SC_UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const SC_REDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -59,8 +60,9 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
-        theme::apply(&cc.egui_ctx);
         let settings = Settings::load();
+        theme::apply(&cc.egui_ctx, settings.theme == ThemeKind::Light);
+        crate::i18n::set(settings.language);
         cc.egui_ctx.set_zoom_factor(settings.ui_scale);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let mut app = Self {
@@ -119,9 +121,9 @@ impl App {
         match Document::open(&path) {
             Ok(doc) => {
                 self.replace_doc(doc);
-                self.info(format!("Открыт {}", path.display()));
+                self.info(crate::i18n::tf("Открыт {}", &[&(path.display())]));
             }
-            Err(e) => self.error(format!("Ошибка открытия: {e:#}")),
+            Err(e) => self.error(crate::i18n::tf("Ошибка открытия: {}", &[&crate::i18n::t_err(&e)])),
         }
     }
 
@@ -148,11 +150,11 @@ impl App {
         match self.doc.save_to(&path) {
             Ok(()) => {
                 self.textures.clear(); // ключи спрайтов могли стать относительными
-                self.info(format!("Сохранено: {}", path.display()));
+                self.info(crate::i18n::tf("Сохранено: {}", &[&(path.display())]));
                 true
             }
             Err(e) => {
-                self.error(format!("Ошибка сохранения: {e:#}"));
+                self.error(crate::i18n::tf("Ошибка сохранения: {}", &[&crate::i18n::t_err(&e)]));
                 false
             }
         }
@@ -160,7 +162,7 @@ impl App {
 
     fn open_export(&mut self) {
         if self.doc.project.rig.states.is_empty() {
-            return self.error("Нет состояний для экспорта");
+            return self.error(tr("Нет состояний для экспорта"));
         }
         let dir = self.doc.export_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
         self.export_dialog = Some(ExportDialog { dir, all: self.doc.state.is_none() });
@@ -168,7 +170,7 @@ impl App {
 
     fn run_export(&mut self, d: &ExportDialog) {
         if d.dir.trim().is_empty() {
-            return self.error("Укажите папку для экспорта");
+            return self.error(tr("Укажите папку для экспорта"));
         }
         let out = PathBuf::from(d.dir.trim());
         let only = if d.all { None } else { self.doc.state };
@@ -176,7 +178,7 @@ impl App {
         let opts = self.doc.export_options(self.trim_padding);
         let dir = self.doc.dir().map(|p| p.to_path_buf());
         self.jobs.export(self.doc.project.clone(), dir, out, only, opts);
-        self.info("Экспорт…");
+        self.info(tr("Экспорт…"));
     }
 
     fn export_window(&mut self, ctx: &egui::Context) {
@@ -187,51 +189,51 @@ impl App {
         egui::Modal::new(egui::Id::unique("export-dialog")).show(ctx, |ui| {
             ui.set_width(460.0);
             widgets::fit_fields(ui);
-            ui.label(egui::RichText::new("Экспорт").font(theme::title()));
+            ui.label(egui::RichText::new(tr("Экспорт")).font(theme::title()));
             ui.add_space(6.0);
             let p = &mut self.doc.project;
-            widgets::row(ui, "Формат", |ui| {
+            widgets::row(ui, tr("Формат"), |ui| {
                 ui.vertical(|ui| {
-                    ui.radio_value(&mut p.export_layout, ExportLayout::SpriteSheet, "Лист спрайтов (Sprite Sheet)")
+                    ui.radio_value(&mut p.export_layout, ExportLayout::SpriteSheet, tr("Лист спрайтов (Sprite Sheet)"))
                         .on_hover_text("Все кадры одной сеткой в один PNG + JSON с размерами");
-                    ui.radio_value(&mut p.export_layout, ExportLayout::Frames, "Отдельные кадры (PNG Sequence)")
+                    ui.radio_value(&mut p.export_layout, ExportLayout::Frames, tr("Отдельные кадры (PNG Sequence)"))
                         .on_hover_text("Каждый кадр — отдельный PNG в папке состояния + JSON");
                 });
             });
-            widgets::row(ui, "Состояния", |ui| {
+            widgets::row(ui, tr("Состояния"), |ui| {
                 ui.vertical(|ui| {
                     match &state_name {
                         Some(name) => {
-                            ui.radio_value(&mut d.all, false, format!("Текущее: {name}"));
+                            ui.radio_value(&mut d.all, false, crate::i18n::tf("Текущее: {}", &[&name]));
                         }
                         None => {
-                            ui.add_enabled(false, egui::RadioButton::new(false, "Текущее (не выбрано)"));
+                            ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
                             d.all = true;
                         }
                     }
-                    ui.radio_value(&mut d.all, true, format!("Все ({n_states})"));
+                    ui.radio_value(&mut d.all, true, crate::i18n::tf("Все ({})", &[&n_states]));
                 });
             });
-            widgets::row(ui, "Область", |ui| {
-                ui.checkbox(&mut p.export_canvas, "по холсту");
+            widgets::row(ui, tr("Область"), |ui| {
+                ui.checkbox(&mut p.export_canvas, tr("по холсту"));
                 if !p.export_canvas {
-                    widgets::int(ui, &mut self.trim_padding, "отступ", " px", 0..=64, 110.0);
+                    widgets::int(ui, &mut self.trim_padding, tr("отступ"), " px", 0..=64, 110.0);
                 }
             });
-            widgets::row(ui, "Папка", |ui| {
+            widgets::row(ui, tr("Папка"), |ui| {
                 let w = ui.available_width() - 40.0;
                 ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(&mut d.dir).hint_text("путь к папке"));
-                if icons::button(ui, icons::FOLDER_OPEN, "Выбрать папку…").clicked() {
+                if icons::button(ui, icons::FOLDER_OPEN, tr("Выбрать папку…")).clicked() {
                     let start = (!d.dir.is_empty()).then(|| PathBuf::from(&d.dir));
                     self.jobs.pick_export_dir(start.as_deref().or(self.doc.dir()));
                 }
             });
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if icons::button_text(ui, icons::EXPORT, "Экспортировать").clicked() {
+                if icons::button_text(ui, icons::EXPORT, tr("Экспортировать")).clicked() {
                     go = true;
                 }
-                if ui.button("Отмена").clicked() {
+                if ui.button(tr("Отмена")).clicked() {
                     close = true;
                 }
             });
@@ -253,7 +255,7 @@ impl App {
             }
             JobResult::ImportPicked(paths) if !paths.is_empty() => {
                 let n = self.doc.import_sprites(&paths);
-                self.info(format!("Импортировано спрайтов: {n}"));
+                self.info(crate::i18n::tf("Импортировано спрайтов: {}", &[&n]));
             }
             JobResult::ReplacePicked { part, state, path: Some(path) } => {
                 if !self.doc.project.rig.parts.contains_key(part) {
@@ -271,8 +273,8 @@ impl App {
                     d.dir = dir.to_string_lossy().into_owned();
                 }
             }
-            JobResult::ExportDone(Ok((n, out))) => self.info(format!("Экспортировано состояний: {n} в {}", out.display())),
-            JobResult::ExportDone(Err(e)) => self.error(format!("Ошибка экспорта: {e}")),
+            JobResult::ExportDone(Ok((n, out))) => self.info(crate::i18n::tf("Экспортировано состояний: {} в {}", &[&n, &(out.display())])),
+            JobResult::ExportDone(Err(e)) => self.error(crate::i18n::tf("Ошибка экспорта: {}", &[&e])),
             _ => {} // диалог отменён
         }
     }
@@ -326,17 +328,17 @@ impl App {
             let n = self.doc.copy_keys();
             if n > 0 {
                 // Вставка (Ctrl+V) приходит, только если в системном буфере что-то есть
-                ctx.copy_text(format!("UKeyAnimate: ключей {n}"));
+                ctx.copy_text(crate::i18n::tf("UKeyAnimate: ключей {}", &[&n]));
                 if cut {
                     self.doc.delete_keys();
                 }
-                self.info(format!("Скопировано ключей: {n}"));
+                self.info(crate::i18n::tf("Скопировано ключей: {}", &[&n]));
             }
         }
         if paste {
             let n = self.doc.paste_keys();
             if n > 0 {
-                self.info(format!("Вставлено ключей: {n} на кадр {}", self.doc.frame + 1));
+                self.info(crate::i18n::tf("Вставлено ключей: {} на кадр {}", &[&n, &(self.doc.frame + 1)]));
             }
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_SELECT_ALL)) {
@@ -387,75 +389,87 @@ impl App {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.add(egui::Image::new(egui::include_image!("../assets/app-icon-256.png")).fit_to_exact_size(egui::vec2(18.0, 18.0)));
             ui.add_space(4.0);
-            ui.menu_button("Файл", |ui| {
-                if ui.button("Новый   Ctrl+N").clicked() {
+            ui.menu_button(tr("Файл"), |ui| {
+                if ui.button(tr("Новый   Ctrl+N")).clicked() {
                     self.request(After::New);
                 }
-                if ui.button("Открыть…   Ctrl+O").clicked() {
+                if ui.button(tr("Открыть…   Ctrl+O")).clicked() {
                     self.request(After::Open);
                 }
-                if ui.button("Сохранить   Ctrl+S").clicked() {
+                if ui.button(tr("Сохранить   Ctrl+S")).clicked() {
                     self.save(false, After::Nothing);
                 }
-                if ui.button("Сохранить как…").clicked() {
+                if ui.button(tr("Сохранить как…")).clicked() {
                     self.save(true, After::Nothing);
                 }
                 ui.separator();
-                if ui.button("Импорт спрайтов…").clicked() {
+                if ui.button(tr("Импорт спрайтов…")).clicked() {
                     self.jobs.pick_import(self.doc.dir());
                 }
-                if ui.button("Перезагрузить изображения").on_hover_text("После правки PNG во внешнем редакторе").clicked() {
+                if ui.button(tr("Перезагрузить изображения")).on_hover_text("После правки PNG во внешнем редакторе").clicked() {
                     self.textures.clear();
                 }
                 ui.separator();
-                if ui.button("Экспорт…   Ctrl+E").clicked() {
+                if ui.button(tr("Экспорт…   Ctrl+E")).clicked() {
                     self.open_export();
                 }
                 ui.separator();
-                if ui.button("Выход").clicked() {
+                if ui.button(tr("Выход")).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            ui.menu_button("Правка", |ui| {
-                if ui.add_enabled(self.doc.history.can_undo(), egui::Button::new("Отменить   Ctrl+Z")).clicked() {
+            ui.menu_button(tr("Правка"), |ui| {
+                if ui.add_enabled(self.doc.history.can_undo(), egui::Button::new(tr("Отменить   Ctrl+Z"))).clicked() {
                     self.doc.undo();
                 }
-                if ui.add_enabled(self.doc.history.can_redo(), egui::Button::new("Повторить   Ctrl+Shift+Z")).clicked() {
+                if ui.add_enabled(self.doc.history.can_redo(), egui::Button::new(tr("Повторить   Ctrl+Shift+Z"))).clicked() {
                     self.doc.redo();
                 }
                 ui.separator();
                 let has_keys = self.doc.state.is_some();
-                if ui.add_enabled(has_keys, egui::Button::new("Копировать ключи   Ctrl+C")).clicked() {
+                if ui.add_enabled(has_keys, egui::Button::new(tr("Копировать ключи   Ctrl+C"))).clicked() {
                     let n = self.doc.copy_keys();
-                    self.info(format!("Скопировано ключей: {n}"));
+                    self.info(crate::i18n::tf("Скопировано ключей: {}", &[&n]));
                 }
-                if ui.add_enabled(has_keys, egui::Button::new("Вырезать ключи   Ctrl+X")).clicked() && self.doc.copy_keys() > 0 {
+                if ui.add_enabled(has_keys, egui::Button::new(tr("Вырезать ключи   Ctrl+X"))).clicked() && self.doc.copy_keys() > 0 {
                     self.doc.delete_keys();
                 }
-                if ui.add_enabled(has_keys && self.doc.has_key_clipboard(), egui::Button::new("Вставить ключи на бегунок   Ctrl+V")).clicked() {
+                if ui.add_enabled(has_keys && self.doc.has_key_clipboard(), egui::Button::new(tr("Вставить ключи на бегунок   Ctrl+V"))).clicked() {
                     self.doc.paste_keys();
                 }
                 ui.separator();
-                if ui.button("Выделить все слои   Ctrl+A").clicked() {
+                if ui.button(tr("Выделить все слои   Ctrl+A")).clicked() {
                     let all: Vec<_> = self.doc.project.rig.walk_tree().into_iter().map(|(p, _)| p).collect();
                     self.doc.select_only(None);
                     for id in all {
                         self.doc.select_click(id, false, true);
                     }
                 }
-                if ui.button("Снять выделение   Esc").on_hover_text("Покажет настройки проекта и холста").clicked() {
+                if ui.button(tr("Снять выделение   Esc")).on_hover_text("Покажет настройки проекта и холста").clicked() {
                     self.doc.select_only(None);
                     self.doc.key_selection.clear();
                 }
             });
-            ui.menu_button("Вид", |ui| {
-                if ui.button("Сбросить камеру").clicked() {
+            ui.menu_button(tr("Вид"), |ui| {
+                if ui.button(tr("Сбросить камеру")).clicked() {
                     self.viewport.reset_camera();
                 }
                 ui.checkbox(&mut self.onion.enabled, "Onion skin   O");
-                ui.checkbox(&mut self.preview.open, "Предпросмотр   P");
+                ui.checkbox(&mut self.preview.open, tr("Предпросмотр   P"));
                 ui.separator();
-                ui.menu_button("Масштаб интерфейса", |ui| {
+                let s = &mut self.viewport.settings;
+                ui.checkbox(&mut s.rulers, tr("Линейки   Ctrl+R"));
+                ui.checkbox(&mut s.guides, tr("Направляющие   Ctrl+;"));
+                ui.checkbox(&mut s.lock_guides, tr("Закрепить направляющие"));
+                ui.checkbox(&mut s.snap, tr("Привязка   Ctrl+Shift+;")).on_hover_text("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки");
+                if ui.button(tr("Удалить все направляющие")).clicked() {
+                    self.doc.project.guides = Default::default();
+                    self.doc.dirty = true;
+                    self.doc.edits += 1;
+                }
+            });
+            ui.menu_button(tr("Настройки"), |ui| {
+                ui.menu_button(tr("Масштаб интерфейса"), |ui| {
                     let cur = ui.ctx().zoom_factor();
                     for s in UI_SCALES {
                         if ui.radio((cur - s).abs() < 0.01, format!("{:.0}%", s * 100.0)).clicked() {
@@ -464,19 +478,29 @@ impl App {
                         }
                     }
                     ui.separator();
-                    ui.label(egui::RichText::new("Ctrl+= / Ctrl+− / Ctrl+0").color(theme::TEXT_WEAK));
+                    ui.label(egui::RichText::new("Ctrl+= / Ctrl+− / Ctrl+0").color(theme::p().text_weak));
                 });
-                ui.separator();
-                let s = &mut self.viewport.settings;
-                ui.checkbox(&mut s.rulers, "Линейки   Ctrl+R");
-                ui.checkbox(&mut s.guides, "Направляющие   Ctrl+;");
-                ui.checkbox(&mut s.lock_guides, "Закрепить направляющие");
-                ui.checkbox(&mut s.snap, "Привязка   Ctrl+Shift+;").on_hover_text("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки");
-                if ui.button("Удалить все направляющие").clicked() {
-                    self.doc.project.guides = Default::default();
-                    self.doc.dirty = true;
-                    self.doc.edits += 1;
-                }
+                ui.menu_button(tr("Тема"), |ui| {
+                    for (kind, name) in [(ThemeKind::Dark, tr("Тёмная")), (ThemeKind::Light, tr("Светлая"))] {
+                        if ui.radio(self.settings.theme == kind, name).clicked() {
+                            self.settings.theme = kind;
+                            self.settings.save();
+                            theme::apply(ui.ctx(), kind == ThemeKind::Light);
+                            ui.close();
+                        }
+                    }
+                });
+                // названия языков не переводятся: каждый ищет свой
+                ui.menu_button("Язык / Language", |ui| {
+                    for (lang, name) in [(Lang::Ru, "Русский"), (Lang::En, "English")] {
+                        if ui.radio(self.settings.language == lang, name).clicked() {
+                            self.settings.language = lang;
+                            self.settings.save();
+                            crate::i18n::set(lang);
+                            ui.close();
+                        }
+                    }
+                });
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -495,16 +519,16 @@ impl App {
         let Some(after) = self.pending.clone() else { return };
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
-            ui.heading("Есть несохранённые изменения");
+            ui.heading(tr("Есть несохранённые изменения"));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Сохранить").clicked() {
+                if ui.button(tr("Сохранить")).clicked() {
                     choice = Some(1);
                 }
-                if ui.button("Не сохранять").clicked() {
+                if ui.button(tr("Не сохранять")).clicked() {
                     choice = Some(2);
                 }
-                if ui.button("Отмена").clicked() {
+                if ui.button(tr("Отмена")).clicked() {
                     choice = Some(0);
                 }
             });
@@ -545,22 +569,22 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
 
-        let bar = egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(8, 4));
+        let bar = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin::symmetric(8, 4));
         egui::Panel::top("menu").frame(bar).show(ui, |ui| self.menu(ui));
 
-        let side = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 8 });
+        let side = egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 8 });
 
         egui::Panel::left("hierarchy").frame(side).resizable(true).default_size(SIDE_W + 20.0).min_size(220.0).show(ui, |ui| {
-            widgets::panel_header(ui, "Сцена");
+            widgets::panel_header(ui, tr("Сцена"));
             states::ui(ui, &mut self.doc);
         });
 
         let mut i_action = None;
         // фиксированная ширина: панель не «скачет» при смене выделения
         egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 60.0).min_size(280.0).show(ui, |ui| {
-            widgets::panel_header(ui, "Свойства");
+            widgets::panel_header(ui, tr("Свойства"));
             egui::Panel::bottom("project-settings")
-                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))
+                .frame(egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))
                 .resizable(false)
                 .show(ui, |ui| inspector::project_panel(ui, &mut self.doc));
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -572,7 +596,7 @@ impl eframe::App for App {
         });
 
         let mut t_action = None;
-        let bottom = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
+        let bottom = egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
         egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(300.0).min_size(140.0).show(ui, |ui| {
             ui.add_space(4.0);
             t_action = self.timeline.ui(ui, &mut self.doc, &mut self.textures, &mut self.onion, &mut self.preview.open);

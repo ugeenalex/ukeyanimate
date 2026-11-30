@@ -99,6 +99,7 @@ pub struct Effect {
     pub alpha_on: bool,
     pub brightness_on: bool,
     pub tint_on: bool,
+    pub blur_on: bool,
     /// 0..1
     pub alpha: f32,
     /// -1..1: минус — к чёрному, плюс — к белому.
@@ -106,6 +107,8 @@ pub struct Effect {
     pub tint: [u8; 3],
     /// 0..1 — доля тона.
     pub tint_amount: f32,
+    /// Размытие слоя в мировых пикселях (≈ 2σ), действует и на потомков.
+    pub blur: f32,
     pub gradient: GradientMask,
     pub shadow: DropShadow,
 }
@@ -116,10 +119,12 @@ impl Default for Effect {
             alpha_on: false,
             brightness_on: false,
             tint_on: false,
+            blur_on: false,
             alpha: 1.0,
             brightness: 0.0,
             tint: [255, 80, 80],
             tint_amount: 0.0,
+            blur: 0.0,
             gradient: GradientMask::default(),
             shadow: DropShadow::default(),
         }
@@ -134,13 +139,14 @@ impl Effect {
             alpha: if self.alpha_on { self.alpha } else { d.alpha },
             brightness: if self.brightness_on { self.brightness } else { d.brightness },
             tint_amount: if self.tint_on { self.tint_amount } else { d.tint_amount },
+            blur: if self.blur_on { self.blur } else { d.blur },
             ..*self
         }
     }
 
     pub fn is_identity(&self) -> bool {
         let a = self.active();
-        (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && !self.gradient.on && !self.shadow.on
+        (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && a.blur < 1e-3 && !self.gradient.on && !self.shadow.on
     }
 
     /// Старые проекты без галочек: включаем то, что уже задано.
@@ -154,6 +160,9 @@ impl Effect {
         if !self.tint_on && self.tint_amount.abs() > 1e-4 {
             self.tint_on = true;
         }
+        if !self.blur_on && self.blur > 1e-3 {
+            self.blur_on = true;
+        }
     }
 
     /// Активные значения плюс смещение ключей состояния.
@@ -163,9 +172,11 @@ impl Effect {
             alpha: (a.alpha + off.alpha).clamp(0.0, 1.0),
             brightness: (a.brightness + off.brightness).clamp(-1.0, 1.0),
             tint_amount: (a.tint_amount + off.tint_amount).clamp(0.0, 1.0),
+            blur: (a.blur + off.blur).max(0.0),
             alpha_on: true,
             brightness_on: true,
             tint_on: true,
+            blur_on: true,
             ..*self
         }
     }
@@ -196,10 +207,12 @@ impl Effect {
 
 /// Анимируемое смещение эффекта от эталона (ключи состояний).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FxOffset {
     pub alpha: f32,
     pub brightness: f32,
     pub tint_amount: f32,
+    pub blur: f32,
 }
 
 impl FxOffset {
@@ -210,6 +223,7 @@ impl FxOffset {
             alpha: target.alpha - b.alpha,
             brightness: target.brightness - b.brightness,
             tint_amount: target.tint_amount - b.tint_amount,
+            blur: target.blur - b.blur,
         }
     }
 }
@@ -220,6 +234,7 @@ impl Lerp for FxOffset {
             alpha: a.alpha + (b.alpha - a.alpha) * t,
             brightness: a.brightness + (b.brightness - a.brightness) * t,
             tint_amount: a.tint_amount + (b.tint_amount - a.tint_amount) * t,
+            blur: a.blur + (b.blur - a.blur) * t,
         }
     }
 }

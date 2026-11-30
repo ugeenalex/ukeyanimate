@@ -1,6 +1,6 @@
 //! Общие элементы панелей: секции, строки свойств, числовые поля.
 
-use egui::{Color32, Response, RichText, Sense, Stroke, Ui};
+use egui::{Response, RichText, Sense, Stroke, Ui};
 
 use crate::icons;
 use crate::theme;
@@ -32,14 +32,14 @@ pub fn section_tools<R>(ui: &mut Ui, id: &str, title: &str, tools: impl FnOnce(&
     let painter = ui.painter_at(rect);
     let src = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
     let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(10.0, 0.0), egui::vec2(14.0, 14.0));
-    egui::Image::new(src).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
-    let galley = painter.layout_no_wrap(title.to_owned(), theme::title(), theme::TEXT);
+    egui::Image::new(src).tint(theme::p().text_weak).paint_at(ui, icon_rect);
+    let galley = painter.layout_no_wrap(title.to_owned(), theme::title(), theme::p().text);
     let text_pos = rect.left_center() + egui::vec2(24.0, -galley.size().y * 0.5);
     let text_w = galley.size().x;
-    painter.galley(text_pos, galley, theme::TEXT);
+    painter.galley(text_pos, galley, theme::p().text);
     let line_x = text_pos.x + text_w + 10.0;
     if line_x < tools_left {
-        painter.line_segment([egui::pos2(line_x, rect.center().y), egui::pos2(tools_left, rect.center().y)], Stroke::new(1.0, theme::SEPARATOR));
+        painter.line_segment([egui::pos2(line_x, rect.center().y), egui::pos2(tools_left, rect.center().y)], Stroke::new(1.0, theme::p().separator));
     }
     state.store(ui.ctx());
 
@@ -60,7 +60,7 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         ui.set_min_height(theme::ROW_H);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(theme::LABEL_W, theme::ROW_H), Sense::hover());
-        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, crate::theme::body(), theme::TEXT_WEAK);
+        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, crate::theme::body(), theme::p().text_weak);
         add(ui)
     })
     .inner
@@ -68,7 +68,7 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// Подпись над содержимым (для широких строк, как «Pivot» в Animate).
 pub fn caption(ui: &mut Ui, label: &str) {
-    ui.label(RichText::new(label).color(theme::TEXT_WEAK));
+    ui.label(RichText::new(label).color(theme::p().text_weak));
 }
 
 fn field_w_id() -> egui::Id {
@@ -132,15 +132,15 @@ fn field_style(ui: &mut Ui) {
     ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
     let w = &mut ui.style_mut().visuals.widgets;
     for wv in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-        wv.bg_fill = theme::FIELD;
-        wv.weak_bg_fill = theme::FIELD;
+        wv.bg_fill = theme::p().field;
+        wv.weak_bg_fill = theme::p().field;
     }
-    w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(70, 72, 80));
+    w.hovered.bg_stroke = Stroke::new(1.0, theme::p().button_stroke);
 }
 
 /// Квадратная кнопка-иконка без рамки (для строк слоёв и полей).
 pub fn icon_toggle(ui: &mut Ui, src: egui::ImageSource<'static>, on: bool, hint: &str) -> Response {
-    let tint = if on { theme::TEXT } else { theme::TEXT_WEAK.gamma_multiply(0.6) };
+    let tint = if on { theme::p().text } else { theme::p().text_weak.gamma_multiply(if theme::is_light() { 0.45 } else { 0.6 }) };
     let img = egui::Image::new(src).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(tint);
     ui.add(egui::Button::image(img).frame(false).min_size(egui::vec2(24.0, 24.0))).on_hover_text(hint)
 }
@@ -152,8 +152,8 @@ pub fn panel_header(ui: &mut Ui, title: &str) {
     // полоса выходит за внутренние отступы панели
     let bar = egui::Rect::from_min_max(egui::pos2(full.left() - 10.0, rect.top()), egui::pos2(full.right() + 10.0, rect.bottom()));
     let p = ui.painter();
-    p.rect_filled(bar, 0.0, theme::HEADER);
-    p.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(3.0, bar.height())), 0.0, theme::ACCENT);
-    p.text(egui::pos2(rect.left() + 2.0, rect.center().y), egui::Align2::LEFT_CENTER, title, crate::theme::title(), theme::TEXT);
+    p.rect_filled(bar, 0.0, theme::p().header);
+    p.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(3.0, bar.height())), 0.0, theme::p().accent);
+    p.text(egui::pos2(rect.left() + 2.0, rect.center().y), egui::Align2::LEFT_CENTER, title, crate::theme::title(), theme::p().text);
     ui.add_space(4.0);
 }

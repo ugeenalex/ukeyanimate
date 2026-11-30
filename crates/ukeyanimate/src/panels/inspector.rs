@@ -8,6 +8,7 @@ use crate::icons;
 use crate::textures::TextureCache;
 use crate::theme;
 use crate::widgets::{self, num, row};
+use crate::i18n::tr;
 
 pub enum InspectorAction {
     ReplaceSprite(PartId),
@@ -45,22 +46,22 @@ pub fn ui(
     let ctx = ui.ctx().clone();
     widgets::fit_fields(ui);
 
-    widgets::section(ui, "sec-tool", "Инструмент выделения", |ui| {
-        row(ui, "Привязка", |ui| ui.checkbox(&mut view.snap, "к направляющим и холсту"));
+    widgets::section(ui, "sec-tool", tr("Инструмент выделения"), |ui| {
+        row(ui, tr("Привязка"), |ui| ui.checkbox(&mut view.snap, tr("к направляющим и холсту")));
     });
 
     // показываем свойства одного объекта: части, если выбрана одна; иначе — состояния
     let n = doc.selection.len();
     let part = doc.selected.filter(|id| n == 1 && doc.project.rig.parts.contains_key(*id));
     if n > 1 {
-        widgets::section(ui, "sec-multi", &format!("Выделено частей: {n}"), |ui| {
-            ui.label(egui::RichText::new("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.").color(theme::TEXT_WEAK));
+        widgets::section(ui, "sec-multi", &crate::i18n::tf("Выделено частей: {}", &[&n]), |ui| {
+            ui.label(egui::RichText::new(tr("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.")).color(theme::p().text_weak));
         });
     } else if let Some(id) = part {
-        let title = format!("Часть: {}", doc.project.rig.parts[id].name);
+        let title = crate::i18n::tf("Часть: {}", &[&(doc.project.rig.parts[id].name)]);
         widgets::section(ui, "sec-part", &title, |ui| {
             let mut name = doc.project.rig.parts[id].name.clone();
-            let r = row(ui, "Имя", |ui| widgets::text(ui, &mut name, "имя части"));
+            let r = row(ui, tr("Имя"), |ui| widgets::text(ui, &mut name, tr("имя части")));
             track(doc, &r);
             if r.changed() {
                 doc.project.rig.parts[id].name = name;
@@ -72,7 +73,7 @@ pub fn ui(
         if doc.state.is_some() {
             effects_section(ui, doc, id);
         } else {
-            ui.label(egui::RichText::new("Эффекты слоя — в панели под вьюпортом, на месте кадров").color(theme::TEXT_WEAK));
+            ui.label(egui::RichText::new(tr("Эффекты слоя — в панели под вьюпортом, на месте кадров")).color(theme::p().text_weak));
         }
     }
     if n >= 1 {
@@ -81,30 +82,30 @@ pub fn ui(
     }
     // части не выбраны — свойства состояния или эталона
     if let Some(si) = doc.state {
-        let title = format!("Состояние: {}", doc.project.rig.states[si].name);
+        let title = crate::i18n::tf("Состояние: {}", &[&(doc.project.rig.states[si].name)]);
         widgets::section(ui, "sec-state", &title, |ui| {
             let mut name = doc.project.rig.states[si].name.clone();
-            let r = row(ui, "Имя", |ui| widgets::text(ui, &mut name, "имя состояния"));
+            let r = row(ui, tr("Имя"), |ui| widgets::text(ui, &mut name, tr("имя состояния")));
             track(doc, &r);
             if r.changed() {
                 doc.project.rig.states[si].name = name;
             }
             let mut looped = doc.project.rig.states[si].looped;
-            if row(ui, "Повтор", |ui| ui.checkbox(&mut looped, "цикл")).changed() {
+            if row(ui, tr("Повтор"), |ui| ui.checkbox(&mut looped, tr("цикл"))).changed() {
                 doc.checkpoint();
                 doc.project.rig.states[si].looped = looped;
             }
             let mut len = doc.project.rig.states[si].length;
-            let r = row(ui, "Длина", |ui| widgets::int(ui, &mut len, "", " кадр.", 1..=crate::document::MAX_FRAME, widgets::field_w(ui) * 1.4));
+            let r = row(ui, tr("Длина"), |ui| widgets::int(ui, &mut len, "", tr(" кадр."), 1..=crate::document::MAX_FRAME, widgets::field_w(ui) * 1.4));
             track(doc, &r);
             if r.changed() {
                 doc.project.rig.states[si].length = len;
             }
-            ui.label(egui::RichText::new("Правки позы ставят ключ на текущий кадр (автоключ)").color(theme::TEXT_WEAK));
+            ui.label(egui::RichText::new(tr("Правки позы ставят ключ на текущий кадр (автоключ)")).color(theme::p().text_weak));
         });
     } else {
-        widgets::section(ui, "sec-base", "Эталон", |ui| {
-            ui.label(egui::RichText::new("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства.").color(theme::TEXT_WEAK));
+        widgets::section(ui, "sec-base", tr("Эталон"), |ui| {
+            ui.label(egui::RichText::new(tr("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства.")).color(theme::p().text_weak));
         });
     }
     action
@@ -113,7 +114,7 @@ pub fn ui(
 /// Настройки проекта — внизу правой колонки, видны всегда.
 pub fn project_panel(ui: &mut egui::Ui, doc: &mut Document) {
     widgets::fit_fields(ui);
-    widgets::section(ui, "sec-project", "Настройки проекта", |ui| project_rows(ui, doc));
+    widgets::section(ui, "sec-project", tr("Настройки проекта"), |ui| project_rows(ui, doc));
 }
 
 fn sprite_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartId, action: &mut Option<InspectorAction>) {
@@ -122,26 +123,26 @@ fn sprite_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ct
     let sprite = doc.project.rig.sprite_of(id, state).map(str::to_owned);
     let missing = sprite.as_deref().is_some_and(|s| tex.size(ctx, doc.dir(), s).is_none());
 
-    row(ui, "Спрайт", |ui| {
+    row(ui, tr("Спрайт"), |ui| {
         match &sprite {
             Some(s) => {
                 let short = std::path::Path::new(s).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let color = if missing { ui.visuals().error_fg_color } else { theme::TEXT };
+                let color = if missing { ui.visuals().error_fg_color } else { theme::p().text };
                 ui.add(egui::Label::new(egui::RichText::new(short).color(color)).truncate()).on_hover_text(s);
             }
             None => {
-                ui.label(egui::RichText::new("группа").color(theme::TEXT_WEAK));
+                ui.label(egui::RichText::new(tr("группа")).color(theme::p().text_weak));
             }
         }
-        let hint = if doc.state.is_some() { "Заменить только в этом состоянии" } else { "Заменить в эталоне — изменится во всех состояниях" };
-        if ui.button("Заменить…").on_hover_text(hint).clicked() {
+        let hint = if doc.state.is_some() { tr("Заменить только в этом состоянии") } else { tr("Заменить в эталоне — изменится во всех состояниях") };
+        if ui.button(tr("Заменить…")).on_hover_text(hint).clicked() {
             *action = Some(InspectorAction::ReplaceSprite(id));
         }
     });
     if let (Some(si), Some(_)) = (doc.state, &overridden) {
         row(ui, "", |ui| {
-            ui.label(egui::RichText::new("своя в состоянии").small().color(ui.visuals().warn_fg_color));
-            if ui.button("К эталону").clicked() {
+            ui.label(egui::RichText::new(tr("своя в состоянии")).small().color(ui.visuals().warn_fg_color));
+            if ui.button(tr("К эталону")).clicked() {
                 doc.checkpoint();
                 doc.project.rig.states[si].override_mut(id).sprite = None;
             }
@@ -155,7 +156,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
     let size = doc.project.rig.sprite_of(id, doc.current_state()).and_then(|k| tex.size(ctx, doc.dir(), k));
     let mut changed = false;
 
-    row(ui, "Позиция", |ui| {
+    row(ui, tr("Позиция"), |ui| {
         for (v, p) in [(&mut t.pos.x, "X"), (&mut t.pos.y, "Y")] {
             let r = num(ui, v, p, "", 0.5, 1);
             track(doc, &r);
@@ -167,7 +168,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
     if let Some(sz) = size.filter(|s| s.x > 0.0 && s.y > 0.0) {
         let mut w = sz.x * t.scale.x.abs();
         let mut h = sz.y * t.scale.y.abs();
-        row(ui, "Размер", |ui| {
+        row(ui, tr("Размер"), |ui| {
             let rw = num(ui, &mut w, "W", "", 0.5, 1);
             track(doc, &rw);
             let rh = num(ui, &mut h, "H", "", 0.5, 1);
@@ -191,7 +192,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
         });
     }
 
-    row(ui, "Масштаб", |ui| {
+    row(ui, tr("Масштаб"), |ui| {
         let mut sx = t.scale.x * 100.0;
         let mut sy = t.scale.y * 100.0;
         let rx = num(ui, &mut sx, "", " %", 0.5, 1);
@@ -215,12 +216,12 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             changed = true;
         }
         let src = if st.scale_lock { icons::LOCK } else { icons::LOCK_OPEN };
-        if widgets::icon_toggle(ui, src, st.scale_lock, "Пропорционально").clicked() {
+        if widgets::icon_toggle(ui, src, st.scale_lock, tr("Пропорционально")).clicked() {
             st.scale_lock = !st.scale_lock;
         }
     });
 
-    row(ui, "Поворот", |ui| {
+    row(ui, tr("Поворот"), |ui| {
         let mut deg = t.rot.to_degrees();
         let r = num(ui, &mut deg, "", "°", 0.5, 1);
         track(doc, &r);
@@ -237,7 +238,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
     }
 
     // центр вращения — общий для всех состояний, не анимируется
-    widgets::caption(ui, "Центр вращения");
+    widgets::caption(ui, tr("Центр вращения"));
     let mut pivot = doc.project.rig.parts[id].pivot;
     let mut pchanged = false;
     ui.horizontal(|ui| {
@@ -246,7 +247,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             track(doc, &r);
             pchanged |= r.changed();
         }
-        if ui.add_enabled(size.is_some(), egui::Button::new("Сброс")).on_hover_text("В центр изображения").clicked() {
+        if ui.add_enabled(size.is_some(), egui::Button::new(tr("Сброс"))).on_hover_text("В центр изображения").clicked() {
             doc.checkpoint();
             if let Some(sz) = size {
                 pivot = sz * 0.5;
@@ -263,7 +264,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
         let frame = doc.frame;
         let current = doc.project.rig.states[si].tracks.get(id).and_then(|tr| tr.easing_at(frame));
         if let Some(cur) = current {
-            row(ui, "Easing ключа", |ui| {
+            row(ui, tr("Easing ключа"), |ui| {
                 egui::ComboBox::from_id_salt("easing").width(140.0).selected_text(cur.label()).show_ui(ui, |ui| {
                     for e in Easing::ALL {
                         if ui.selectable_label(cur == e, e.label()).clicked() && cur != e {
@@ -282,8 +283,8 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
     let mut visible = doc.project.rig.visible_of(id, state);
     let mut z = doc.project.rig.z_of(id, state);
 
-    let vis = row(ui, "Видимость", |ui| ui.checkbox(&mut visible, ""));
-    let zr = row(ui, "Z-порядок", |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, widgets::field_w(ui)));
+    let vis = row(ui, tr("Видимость"), |ui| ui.checkbox(&mut visible, ""));
+    let zr = row(ui, tr("Z-порядок"), |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, widgets::field_w(ui)));
     track(doc, &zr);
     if vis.changed() {
         doc.checkpoint();
@@ -315,14 +316,14 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
     let mut export_canvas = doc.project.export_canvas;
     let mut changed = false;
 
-    row(ui, "Холст", |ui| {
+    row(ui, tr("Холст"), |ui| {
         for (v, p) in [(&mut c.width, "W"), (&mut c.height, "H")] {
             let r = widgets::int(ui, v, p, "", 1..=8192, widgets::field_w(ui));
             track(doc, &r);
             changed |= r.changed();
         }
     });
-    row(ui, "Начало 0,0", |ui| {
+    row(ui, tr("Начало 0,0"), |ui| {
         for (v, p) in [(&mut c.origin.x, "X"), (&mut c.origin.y, "Y")] {
             let r = num(ui, v, p, "", 1.0, 0);
             track(doc, &r);
@@ -331,9 +332,9 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
     });
     row(ui, "", |ui| {
         let presets = [
-            (icons::ORIGIN_BOTTOM, "Низ по центру — ноги персонажа", 0.5, 1.0),
-            (icons::ORIGIN_CENTER, "Центр холста", 0.5, 0.5),
-            (icons::ORIGIN_CORNER, "Левый верхний угол", 0.0, 0.0),
+            (icons::ORIGIN_BOTTOM, tr("Низ по центру — ноги персонажа"), 0.5, 1.0),
+            (icons::ORIGIN_CENTER, tr("Центр холста"), 0.5, 0.5),
+            (icons::ORIGIN_CORNER, tr("Левый верхний угол"), 0.0, 0.0),
         ];
         for (src, hint, x, y) in presets {
             if icons::button(ui, src, hint).clicked() {
@@ -343,13 +344,13 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
             }
         }
     });
-    let r = row(ui, "Экспорт", |ui| ui.checkbox(&mut export_canvas, "по холсту"))
+    let r = row(ui, tr("Экспорт"), |ui| ui.checkbox(&mut export_canvas, tr("по холсту")))
         .on_hover_text("Выкл. — кадр обрезается по содержимому всех кадров");
     if r.changed() {
         doc.checkpoint();
         changed = true;
     }
-    row(ui, "Частота", |ui| {
+    row(ui, tr("Частота"), |ui| {
         widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, widgets::field_w(ui));
     });
     if changed {
@@ -361,8 +362,8 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
 }
 
 fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, st: &mut InspectorState) {
-    widgets::section(ui, "sec-align", "Выравнивание", |ui| {
-        row(ui, "Относительно", |ui| {
+    widgets::section(ui, "sec-align", tr("Выравнивание"), |ui| {
+        row(ui, tr("Относительно"), |ui| {
             egui::ComboBox::from_id_salt("align-to").width(160.0).selected_text(st.align_to.label()).show_ui(ui, |ui| {
                 for t in AlignTo::ALL {
                     ui.selectable_value(&mut st.align_to, t, t.label());
@@ -378,30 +379,30 @@ fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, 
                 }
             }
         };
-        row(ui, "Гориз.", |ui| {
+        row(ui, tr("Гориз."), |ui| {
             buttons(ui, &[
-                (Align::Left, icons::ALIGN_LEFT, "По левому краю"),
-                (Align::HCenter, icons::ALIGN_HCENTER, "По центру"),
-                (Align::Right, icons::ALIGN_RIGHT, "По правому краю"),
-                (Align::DistributeH, icons::DISTRIBUTE_H, "Распределить по горизонтали"),
+                (Align::Left, icons::ALIGN_LEFT, tr("По левому краю")),
+                (Align::HCenter, icons::ALIGN_HCENTER, tr("По центру")),
+                (Align::Right, icons::ALIGN_RIGHT, tr("По правому краю")),
+                (Align::DistributeH, icons::DISTRIBUTE_H, tr("Распределить по горизонтали")),
             ]);
         });
-        row(ui, "Верт.", |ui| {
+        row(ui, tr("Верт."), |ui| {
             buttons(ui, &[
-                (Align::Top, icons::ALIGN_TOP, "По верхнему краю"),
-                (Align::VCenter, icons::ALIGN_VCENTER, "По середине"),
-                (Align::Bottom, icons::ALIGN_BOTTOM, "По нижнему краю"),
-                (Align::DistributeV, icons::DISTRIBUTE_V, "Распределить по вертикали"),
+                (Align::Top, icons::ALIGN_TOP, tr("По верхнему краю")),
+                (Align::VCenter, icons::ALIGN_VCENTER, tr("По середине")),
+                (Align::Bottom, icons::ALIGN_BOTTOM, tr("По нижнему краю")),
+                (Align::DistributeV, icons::DISTRIBUTE_V, tr("Распределить по вертикали")),
             ]);
         });
         if let Some(op) = run {
             align::apply(doc, tex, ctx, op, to);
         }
-        row(ui, "Отразить", |ui| {
-            if icons::button(ui, icons::FLIP_H, "Отразить по горизонтали").clicked() {
+        row(ui, tr("Отразить"), |ui| {
+            if icons::button(ui, icons::FLIP_H, tr("Отразить по горизонтали")).clicked() {
                 flip(doc, true);
             }
-            if icons::button(ui, icons::FLIP_V, "Отразить по вертикали").clicked() {
+            if icons::button(ui, icons::FLIP_V, tr("Отразить по вертикали")).clicked() {
                 flip(doc, false);
             }
         });
@@ -428,7 +429,7 @@ fn flip(doc: &mut Document, horizontal: bool) {
 
 /// Цветовые эффекты части. В эталоне — значения части, в состоянии — ключи на текущем кадре.
 fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
-    widgets::section(ui, "sec-fx", "Эффекты", |ui| {
+    widgets::section(ui, "sec-fx", tr("Эффекты"), |ui| {
         let before = doc.project.rig.effect_of(id, doc.current_state(), doc.frame as f32);
         let mut e = before;
         let mut changed = false;
@@ -446,16 +447,25 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
                 }
             });
         };
-        pct(ui, "Прозрачность", &mut e.alpha, 0.0, 100.0, doc);
-        pct(ui, "Яркость", &mut e.brightness, -100.0, 100.0, doc);
-        pct(ui, "Тон", &mut e.tint_amount, 0.0, 100.0, doc);
-        row(ui, "Цвет тона", |ui| {
+        pct(ui, tr("Прозрачность"), &mut e.alpha, 0.0, 100.0, doc);
+        pct(ui, tr("Яркость"), &mut e.brightness, -100.0, 100.0, doc);
+        pct(ui, tr("Тон"), &mut e.tint_amount, 0.0, 100.0, doc);
+        row(ui, tr("Размытие"), |ui| {
+            ui.spacing_mut().slider_width = slider_w - 70.0;
+            let r = ui.add(egui::Slider::new(&mut e.blur, 0.0..=50.0).suffix(" px").fixed_decimals(1).clamping(egui::SliderClamping::Never));
+            track(doc, &r);
+            if r.changed() {
+                e.blur = e.blur.max(0.0);
+                changed = true;
+            }
+        });
+        row(ui, tr("Цвет тона"), |ui| {
             let r = ui.color_edit_button_srgb(&mut e.tint);
             if r.clicked() {
                 doc.checkpoint();
             }
             changed |= r.changed();
-            if ui.add_enabled(!e.is_identity(), egui::Button::new("Сброс")).on_hover_text("Без эффектов").clicked() {
+            if ui.add_enabled(!e.is_identity(), egui::Button::new(tr("Сброс"))).on_hover_text("Без эффектов").clicked() {
                 doc.checkpoint();
                 e = ukey_core::Effect { tint: e.tint, ..Default::default() };
                 changed = true;
@@ -464,7 +474,7 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
         if changed {
             doc.write_effect(id, e);
         }
-        let note = "Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне";
-        ui.label(egui::RichText::new(note).color(theme::TEXT_WEAK));
+        let note = tr("Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне");
+        ui.label(egui::RichText::new(note).color(theme::p().text_weak));
     });
 }

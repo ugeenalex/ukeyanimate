@@ -3,13 +3,14 @@ use std::hash::{Hash, Hasher};
 
 use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke};
 use glam::{Affine2, Vec2};
-use ukey_core::export::{render_shadow, shadow_layers};
+use ukey_core::export::{render_blurred, render_shadow, shadow_layers, MIN_BLUR};
 use ukey_core::{DrawItem, PartId, Transform};
 
 use super::guides::{self, GuideDrag, SnapTargets, ViewSettings};
 use crate::document::Document;
 use crate::textures::TextureCache;
 use crate::util::{tint, to_glam};
+use crate::i18n::tr;
 
 pub struct Onion {
     pub enabled: bool,
@@ -19,11 +20,10 @@ pub struct Onion {
 
 impl Default for Onion {
     fn default() -> Self {
-        Self { enabled: true, before: 2, after: 2 }
+        Self { enabled: false, before: 2, after: 2 }
     }
 }
 
-const ACCENT: Color32 = Color32::from_rgb(255, 200, 60);
 const HANDLE: f32 = 5.0;
 /// Зона вращения — за углами рамки, в экранных точках.
 const ROTATE_ZONE: f32 = 22.0;
@@ -66,8 +66,8 @@ pub struct Viewport {
     /// Перетаскиваемый маркер градиента: часть и «начало» (`true`) или «конец».
     grad_drag: Option<(PartId, bool)>,
     pub settings: ViewSettings,
-    /// Текстуры теней по части-владельцу; пересчитываются, только когда меняется силуэт.
-    shadows: HashMap<PartId, ShadowTex>,
+    /// CPU-текстуры эффектов (тени, размытие) по части; пересчитываются, только когда меняется вход.
+    fx_cache: HashMap<FxKey, FxTex>,
 }
 
 impl Default for Viewport {
@@ -79,25 +79,49 @@ impl Default for Viewport {
             guide_drag: None,
             grad_drag: None,
             settings: ViewSettings::default(),
-            shadows: HashMap::new(),
+            fx_cache: HashMap::new(),
         }
     }
 }
 
-/// Готовая тень: текстура и её прямоугольник в мире.
-struct ShadowTex {
+/// Чья и какая текстура эффекта.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FxKey {
+    Shadow(PartId),
+    Blur(PartId),
+}
+
+/// Готовая текстура эффекта и её прямоугольник в мире.
+struct FxTex {
     key: u64,
     handle: Option<egui::TextureHandle>,
     min: Vec2,
     max: Vec2,
 }
 
-/// Тень, которую надо нарисовать перед элементом `before`.
-struct ShadowDraw {
-    before: usize,
+/// Текстура, которую надо нарисовать в месте элемента `index`:
+/// тень — перед ним, размытый элемент — вместо него.
+struct FxDraw {
+    index: usize,
     texture: egui::TextureId,
     min: Vec2,
     max: Vec2,
+}
+
+#[derive(Default)]
+struct FxDraws {
+    shadows: Vec<FxDraw>,
+    blurred: Vec<FxDraw>,
+}
+
+/// Хэш того, от чего зависит картинка элемента.
+fn hash_item(it: &DrawItem<'_>, h: &mut impl Hasher) {
+    it.sprite.hash(h);
+    it.world.to_cols_array().map(f32::to_bits).hash(h);
+    (it.color.mul.map(f32::to_bits), it.color.add.map(f32::to_bits), it.color.alpha.to_bits(), it.blur.to_bits()).hash(h);
+    for m in &it.masks {
+        (m.world_to_local.to_cols_array().map(f32::to_bits), m.from.to_array().map(f32::to_bits), m.to.to_array().map(f32::to_bits)).hash(h);
+    }
 }
 
 /// Рамка части на экране.
@@ -181,70 +205,98 @@ impl Viewport {
         Affine2::from_translation(c) * Affine2::from_scale(Vec2::splat(self.zoom))
     }
 
-    /// Тени текущего кадра. Считаются тем же CPU-рендером, что и экспорт, и кэшируются,
-    /// пока не изменится силуэт (части, их положение, прозрачность, маски, параметры тени).
-    fn shadow_draws(&mut self, ctx: &egui::Context, tex: &mut TextureCache, dir: Option<&std::path::Path>, items: &[DrawItem<'_>]) -> Vec<ShadowDraw> {
+    /// Берёт текстуру из кэша или строит её заново через `build` (пиксели, размер, мир. min, мир. max).
+    fn fx_texture(
+        &mut self,
+        ctx: &egui::Context,
+        id: FxKey,
+        key: u64,
+        build: impl FnOnce() -> Option<(Vec<Color32>, [usize; 2], Vec2, Vec2)>,
+    ) -> Option<(egui::TextureId, Vec2, Vec2)> {
+        if self.fx_cache.get(&id).is_none_or(|t| t.key != key) {
+            let old = self.fx_cache.remove(&id).and_then(|t| t.handle);
+            let entry = match build() {
+                Some((pixels, size, min, max)) => {
+                    let color = egui::ColorImage { size, source_size: egui::vec2(size[0] as f32, size[1] as f32), pixels };
+                    let handle = match old {
+                        Some(mut hd) => {
+                            hd.set(color, egui::TextureOptions::LINEAR);
+                            hd
+                        }
+                        None => ctx.load_texture("fx", color, egui::TextureOptions::LINEAR),
+                    };
+                    FxTex { key, handle: Some(handle), min, max }
+                }
+                None => FxTex { key, handle: None, min: Vec2::ZERO, max: Vec2::ZERO },
+            };
+            self.fx_cache.insert(id, entry);
+        }
+        let t = self.fx_cache.get(&id)?;
+        t.handle.as_ref().map(|hd| (hd.id(), t.min, t.max))
+    }
+
+    /// Тени и размытые элементы текущего кадра. Считаются тем же CPU-рендером, что и экспорт,
+    /// и кэшируются, пока не изменится их вход.
+    fn fx_draws(&mut self, ctx: &egui::Context, tex: &mut TextureCache, dir: Option<&std::path::Path>, items: &[DrawItem<'_>]) -> FxDraws {
         let layers = shadow_layers(items);
-        self.shadows.retain(|owner, _| layers.iter().any(|l| l.owner == *owner));
-        let mut out = Vec::with_capacity(layers.len());
+        self.fx_cache.retain(|k, _| match k {
+            FxKey::Shadow(p) => layers.iter().any(|l| l.owner == *p),
+            FxKey::Blur(p) => items.iter().any(|it| it.part == *p && it.blur > MIN_BLUR),
+        });
+        let mut out = FxDraws::default();
+        // сильно размытое можно считать в половинном разрешении
+        let scale_for = |blur: f32| if blur > 8.0 { 0.5f32 } else { 1.0 };
+
         for layer in &layers {
-            // сильно размытую тень можно считать в половинном разрешении
-            let k = if layer.shadow.blur > 8.0 { 0.5f32 } else { 1.0 };
+            let sh = layer.shadow;
+            let k = scale_for(sh.blur);
             let mut h = std::collections::hash_map::DefaultHasher::new();
             k.to_bits().hash(&mut h);
-            let sh = layer.shadow;
             (sh.color, sh.opacity.to_bits(), sh.angle.to_bits(), sh.distance.to_bits(), sh.blur.to_bits(), sh.children, sh.clip).hash(&mut h);
             // с обрезкой тень зависит и от всего, что нарисовано под ней
             let below = if sh.clip { 0..layer.before } else { 0..0 };
             for i in layer.members.iter().copied().chain(below.clone()) {
                 i.hash(&mut h);
-                let it = &items[i];
-                it.sprite.hash(&mut h);
-                it.world.to_cols_array().map(f32::to_bits).hash(&mut h);
-                it.color.alpha.to_bits().hash(&mut h);
-                for m in &it.masks {
-                    (m.world_to_local.to_cols_array().map(f32::to_bits), m.from.to_array().map(f32::to_bits), m.to.to_array().map(f32::to_bits)).hash(&mut h);
-                }
+                hash_item(&items[i], &mut h);
             }
             let key = h.finish();
-            if self.shadows.get(&layer.owner).is_none_or(|t| t.key != key) {
+            let found = self.fx_texture(ctx, FxKey::Shadow(layer.owner), key, || {
                 let lib = tex.cpu_lib(dir, layer.members.iter().copied().chain(below).map(|i| items[i].sprite));
-                let view = Affine2::from_scale(Vec2::splat(k));
-                let entry = match render_shadow(items, layer, lib, view, None) {
-                    Some(img) => {
-                        let c = sh.color;
-                        let op = sh.opacity.clamp(0.0, 1.0);
-                        let pixels = img
-                            .alpha
-                            .iter()
-                            .map(|a| {
-                                let a = (a * op).clamp(0.0, 1.0);
-                                let ch = |v: u8| (v as f32 * a + 0.5) as u8;
-                                Color32::from_rgba_premultiplied(ch(c[0]), ch(c[1]), ch(c[2]), (a * 255.0 + 0.5) as u8)
-                            })
-                            .collect();
-                        let size = [img.w as usize, img.h as usize];
-                        let color = egui::ColorImage { size, source_size: egui::vec2(size[0] as f32, size[1] as f32), pixels };
-                        let name = format!("shadow:{:?}", layer.owner);
-                        let handle = match self.shadows.remove(&layer.owner).and_then(|t| t.handle) {
-                            Some(mut hd) => {
-                                hd.set(color, egui::TextureOptions::LINEAR);
-                                hd
-                            }
-                            None => ctx.load_texture(name, color, egui::TextureOptions::LINEAR),
-                        };
-                        let min = Vec2::new(img.x as f32, img.y as f32) / k;
-                        let max = min + Vec2::new(img.w as f32, img.h as f32) / k;
-                        ShadowTex { key, handle: Some(handle), min, max }
-                    }
-                    None => ShadowTex { key, handle: None, min: Vec2::ZERO, max: Vec2::ZERO },
-                };
-                self.shadows.insert(layer.owner, entry);
+                let img = render_shadow(items, layer, lib, Affine2::from_scale(Vec2::splat(k)), None)?;
+                let (c, op) = (sh.color, sh.opacity.clamp(0.0, 1.0));
+                let pixels = img
+                    .alpha
+                    .iter()
+                    .map(|a| {
+                        let a = (a * op).clamp(0.0, 1.0);
+                        let ch = |v: u8| (v as f32 * a + 0.5) as u8;
+                        Color32::from_rgba_premultiplied(ch(c[0]), ch(c[1]), ch(c[2]), (a * 255.0 + 0.5) as u8)
+                    })
+                    .collect();
+                let min = Vec2::new(img.x as f32, img.y as f32) / k;
+                Some((pixels, [img.w as usize, img.h as usize], min, min + Vec2::new(img.w as f32, img.h as f32) / k))
+            });
+            if let Some((texture, min, max)) = found {
+                out.shadows.push(FxDraw { index: layer.before, texture, min, max });
             }
-            if let Some(t) = self.shadows.get(&layer.owner) {
-                if let Some(hd) = &t.handle {
-                    out.push(ShadowDraw { before: layer.before, texture: hd.id(), min: t.min, max: t.max });
-                }
+        }
+
+        for (index, it) in items.iter().enumerate().filter(|(_, it)| it.blur > MIN_BLUR) {
+            let k = scale_for(it.blur);
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            k.to_bits().hash(&mut h);
+            hash_item(it, &mut h);
+            let key = h.finish();
+            let found = self.fx_texture(ctx, FxKey::Blur(it.part), key, || {
+                let lib = tex.cpu_lib(dir, [it.sprite]);
+                let b = render_blurred(it, lib, Affine2::from_scale(Vec2::splat(k)), None)?;
+                let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                let pixels = b.px.iter().map(|p| Color32::from_rgba_premultiplied(to8(p[0]), to8(p[1]), to8(p[2]), to8(p[3]))).collect();
+                let min = Vec2::new(b.x as f32, b.y as f32) / k;
+                Some((pixels, [b.w as usize, b.h as usize], min, min + Vec2::new(b.w as f32, b.h as f32) / k))
+            });
+            if let Some((texture, min, max)) = found {
+                out.blurred.push(FxDraw { index, texture, min, max });
             }
         }
         out
@@ -254,7 +306,7 @@ impl Viewport {
         let rect = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::from_gray(30));
+        painter.rect_filled(rect, 0.0, crate::theme::p().viewport);
 
         self.handle_camera(ui, &resp, rect);
         let view = self.view(rect);
@@ -287,8 +339,8 @@ impl Viewport {
         }
 
         let items = rig.evaluate(state, doc.frame as f32);
-        let shadows = self.shadow_draws(&ctx, tex, dir.as_deref(), &items);
-        draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Look::Effects(&shadows));
+        let fx = self.fx_draws(&ctx, tex, dir.as_deref(), &items);
+        draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Look::Effects(&fx));
 
         // остальные выделенные — тонкой рамкой, основная — с ручками
         for id in doc.selection.clone() {
@@ -330,12 +382,9 @@ impl Viewport {
         painter.text(
             rect.left_bottom() + egui::vec2(guides::RULER + 8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
-            format!(
-                "{:.0}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки",
-                self.zoom * 100.0
-            ),
+            crate::i18n::tf("{}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки", &[&format!("{:.0}", self.zoom * 100.0)]),
             crate::theme::body(),
-            Color32::from_gray(140),
+            crate::theme::p().viewport_text,
         );
     }
 
@@ -355,7 +404,7 @@ impl Viewport {
         let accent = Color32::from_rgb(0, 200, 230);
         painter.line_segment([a, b], Stroke::new(1.5, accent));
         painter.circle(a, 6.0, Color32::WHITE, Stroke::new(2.0, accent));
-        painter.circle(b, 6.0, Color32::from_gray(25), Stroke::new(2.0, accent));
+        painter.circle(b, 6.0, crate::theme::p().handle_fill, Stroke::new(2.0, accent));
         painter.text(a + egui::vec2(9.0, -9.0), egui::Align2::LEFT_BOTTOM, "100%", crate::theme::body(), accent);
         painter.text(b + egui::vec2(9.0, -9.0), egui::Align2::LEFT_BOTTOM, "0%", crate::theme::body(), accent);
 
@@ -653,17 +702,17 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
     let max = to_pos(view.transform_point2(c.world_min() + c.size()));
     let r = Rect::from_min_max(min, max);
     let active = doc.project.export_canvas;
-    painter.rect_filled(r, 0.0, Color32::from_gray(if active { 46 } else { 36 }));
-    painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_gray(if active { 110 } else { 70 })), egui::StrokeKind::Outside);
+    painter.rect_filled(r, 0.0, if active { crate::theme::p().canvas } else { crate::theme::p().canvas_off });
+    painter.rect_stroke(r, 0.0, Stroke::new(1.0, if active { crate::theme::p().canvas_stroke } else { crate::theme::p().canvas_stroke_off }), egui::StrokeKind::Outside);
     painter.text(
         r.left_top() + egui::vec2(0.0, -4.0),
         egui::Align2::LEFT_BOTTOM,
-        format!("холст {}×{}{}", c.width, c.height, if active { "" } else { " (экспорт по содержимому)" }),
+        crate::i18n::tf("холст {}×{}{}", &[&c.width, &c.height, &(if active { "" } else { tr(" (экспорт по содержимому)") })]),
         crate::theme::body(),
-        Color32::from_gray(130),
+        crate::theme::p().viewport_text,
     );
     let o = to_pos(view.transform_point2(Vec2::ZERO));
-    let s = Stroke::new(1.0, Color32::from_gray(110));
+    let s = Stroke::new(1.0, crate::theme::p().canvas_stroke);
     painter.line_segment([o - egui::vec2(8.0, 0.0), o + egui::vec2(8.0, 0.0)], s);
     painter.line_segment([o - egui::vec2(0.0, 8.0), o + egui::vec2(0.0, 8.0)], s);
 }
@@ -681,18 +730,18 @@ fn draw_gizmo(painter: &egui::Painter, f: &Frame, color: Color32, locked: bool) 
         painter.add(Shape::closed_line(pts.to_vec(), stroke));
         for (h, _, _) in f.handles() {
             let c = f.img_to_screen(h);
-            painter.rect(Rect::from_center_size(c, egui::vec2(HANDLE * 2.0, HANDLE * 2.0)), 1.0, Color32::from_gray(25), stroke, egui::StrokeKind::Middle);
+            painter.rect(Rect::from_center_size(c, egui::vec2(HANDLE * 2.0, HANDLE * 2.0)), 1.0, crate::theme::p().handle_fill, stroke, egui::StrokeKind::Middle);
         }
     }
     let pivot = f.img_to_screen(f.pivot);
-    painter.circle(pivot, HANDLE, Color32::from_gray(25), Stroke::new(2.0, ACCENT));
-    painter.circle_filled(pivot, 1.5, ACCENT);
+    painter.circle(pivot, HANDLE, crate::theme::p().handle_fill, Stroke::new(2.0, crate::theme::p().gizmo));
+    painter.circle_filled(pivot, 1.5, crate::theme::p().gizmo);
 }
 
 /// Как рисовать список.
 enum Look<'a> {
     /// С эффектами частей; тени вставляются перед своими элементами.
-    Effects(&'a [ShadowDraw]),
+    Effects(&'a FxDraws),
     /// Единым цветом (onion skin).
     Ghost(Color32),
 }
@@ -706,9 +755,14 @@ fn draw_items(
     view: Affine2,
     look: Look<'_>,
 ) {
-    let (color, shadows) = match look {
-        Look::Ghost(c) => (Some(c), &[][..]),
-        Look::Effects(s) => (None, s),
+    let empty = FxDraws::default();
+    let (color, fx_draws) = match look {
+        Look::Ghost(c) => (Some(c), &empty),
+        Look::Effects(f) => (None, f),
+    };
+    let tex_quad = |d: &FxDraw| {
+        let r = Rect::from_min_max(to_pos(view.transform_point2(d.min)), to_pos(view.transform_point2(d.max)));
+        painter.image(d.texture, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
     };
     let quad = |handle: egui::TextureId, size: Vec2, m: Affine2, c: Color32| {
         let mut mesh = egui::Mesh::with_texture(handle);
@@ -750,9 +804,13 @@ fn draw_items(
         Shape::mesh(mesh)
     };
     for (index, it) in items.iter().enumerate() {
-        for sd in shadows.iter().filter(|s| s.before == index) {
-            let r = Rect::from_min_max(to_pos(view.transform_point2(sd.min)), to_pos(view.transform_point2(sd.max)));
-            painter.image(sd.texture, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        for d in fx_draws.shadows.iter().filter(|d| d.index == index) {
+            tex_quad(d);
+        }
+        // размытый элемент уже отрисован на CPU со всеми эффектами
+        if let Some(d) = fx_draws.blurred.iter().find(|d| d.index == index) {
+            tex_quad(d);
+            continue;
         }
         let Some(t) = tex.get(ctx, dir, it.sprite) else { continue };
         let (id, size) = (t.handle.id(), t.size);

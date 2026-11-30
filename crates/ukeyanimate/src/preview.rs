@@ -9,6 +9,7 @@ use ukey_core::export::{render_items, state_bounds, SpriteLib};
 use crate::document::{load_sprite_lib, Document};
 use crate::textures::used_sprites;
 use crate::theme;
+use crate::i18n::tr;
 
 #[derive(Default)]
 pub struct Preview {
@@ -34,7 +35,7 @@ impl Preview {
 
         let mut open = self.open;
         let screen = ctx.content_rect();
-        egui::Window::new("Предпросмотр")
+        egui::Window::new(tr("Предпросмотр"))
             .default_pos(egui::pos2(screen.right() - 720.0, screen.top() + 70.0))
             .open(&mut open)
             .default_size([360.0, 420.0])
@@ -42,14 +43,14 @@ impl Preview {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(format!("{}×{} · кадр {}", self.size[0], self.size[1], doc.frame + 1)).color(theme::TEXT_WEAK));
+                    ui.label(egui::RichText::new(crate::i18n::tf("{}×{} · кадр {}", &[&(self.size[0]), &(self.size[1]), &(doc.frame + 1)])).color(theme::p().text_weak));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.checkbox(&mut self.checker, "шахматка");
+                        ui.checkbox(&mut self.checker, tr("шахматка"));
                     });
                 });
                 let avail = ui.available_size();
                 let Some(tex) = &self.tex else {
-                    ui.label("Нет видимых спрайтов");
+                    ui.label(tr("Нет видимых спрайтов"));
                     return;
                 };
                 let s = egui::vec2(self.size[0] as f32, self.size[1] as f32);
@@ -58,7 +59,7 @@ impl Preview {
                 if self.checker {
                     checkerboard(ui.painter(), rect);
                 } else {
-                    ui.painter().rect_filled(rect, 0.0, theme::FIELD);
+                    ui.painter().rect_filled(rect, 0.0, theme::p().field);
                 }
                 ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             });

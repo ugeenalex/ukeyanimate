@@ -95,6 +95,7 @@ packaging/           Flatpak-манифест, .desktop, metainfo, иконка,
 ## Формат проекта
 
 Спецификация файла `.ukey` и вычисления позы: [docs/UKEY_FORMAT.md](docs/UKEY_FORMAT.md).
+Правила интерфейса для программ-компаньонов: [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md).
 
 ## Формат экспорта
 

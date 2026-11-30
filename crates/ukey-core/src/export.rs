@@ -47,9 +47,11 @@ pub fn state_bounds(rig: &Rig, si: Option<usize>, frames: u32, sprites: &SpriteL
         for item in &items {
             let Some(img) = sprites.get(item.sprite) else { continue };
             let corners = quad_corners(item.world, Vec2::new(img.width() as f32, img.height() as f32));
+            // размытие расплывается за края спрайта
+            let spread = Vec2::splat(item.blur * 1.5);
             for c in corners {
-                min = min.min(c);
-                max = max.max(c);
+                min = min.min(c - spread);
+                max = max.max(c + spread);
             }
             // тени выходят за силуэт: сдвиг плюс размытие
             for owner in &item.shadows {
@@ -302,9 +304,120 @@ fn composite_shadow(acc: &mut [[f32; 4]], w: u32, h: u32, img: &ShadowImage, sh:
 }
 
 /// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра.
+/// Рисует элемент в премультиплицированный буфер `w×h`; `to_buf` переводит мир в пиксели буфера.
+fn draw_item(acc: &mut [[f32; 4]], w: u32, h: u32, item: &DrawItem<'_>, img: &RgbaImage, to_buf: Affine2) {
+    let m = to_buf * item.world;
+    if m.matrix2.determinant().abs() < 1e-8 {
+        return;
+    }
+    let inv = m.inverse();
+    let buf_to_world = to_buf.inverse();
+    let corners = quad_corners(m, Vec2::new(img.width() as f32, img.height() as f32));
+    let lo = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
+    let hi = corners
+        .iter()
+        .fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c))
+        .ceil()
+        .min(Vec2::new(w as f32, h as f32));
+    for y in lo.y as u32..hi.y as u32 {
+        for x in lo.x as u32..hi.x as u32 {
+            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let src = inv.transform_point2(p);
+            let mut s = item.color.apply_premul(sample_premul(img, src.x, src.y));
+            if !item.masks.is_empty() {
+                let k = crate::effects::mask_factor(&item.masks, buf_to_world.transform_point2(p));
+                s = s.map(|c| c * k);
+            }
+            if s[3] <= 0.0 {
+                continue;
+            }
+            let d = &mut acc[(y * w + x) as usize];
+            for i in 0..4 {
+                d[i] = s[i] + d[i] * (1.0 - s[3]);
+            }
+        }
+    }
+}
+
+/// Размытый элемент: премультиплицированные пиксели в пространстве `view`.
+#[derive(Clone, Debug)]
+pub struct BlurredItem {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<[f32; 4]>,
+}
+
+/// Рисует элемент отдельно и размывает. `clip` — размер кадра (дальше размытия от него не считаем).
+pub fn render_blurred(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<BlurredItem> {
+    let img = sprites.get(item.sprite)?;
+    let scale = view.matrix2.determinant().abs().sqrt();
+    let r = box_radius(item.blur * scale * 0.5);
+    let margin = (3 * r + 1) as f32;
+    let corners = quad_corners(view * item.world, Vec2::new(img.width() as f32, img.height() as f32));
+    let mut lo = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c));
+    let mut hi = corners.iter().fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c));
+    lo = (lo - Vec2::splat(margin)).floor();
+    hi = (hi + Vec2::splat(margin)).ceil();
+    if let Some((w, h)) = clip {
+        lo = lo.max(Vec2::splat(-margin));
+        hi = hi.min(Vec2::new(w as f32, h as f32) + Vec2::splat(margin));
+    }
+    if !(hi.x > lo.x && hi.y > lo.y) {
+        return None;
+    }
+    let (w, h) = ((hi.x - lo.x) as u32, (hi.y - lo.y) as u32);
+    if (w as u64) * (h as u64) > 64_000_000 {
+        return None;
+    }
+    let mut px = vec![[0.0f32; 4]; (w * h) as usize];
+    draw_item(&mut px, w, h, item, img, Affine2::from_translation(-lo) * view);
+    if r > 0 {
+        let mut ch = vec![0.0f32; px.len()];
+        for c in 0..4 {
+            for (dst, p) in ch.iter_mut().zip(&px) {
+                *dst = p[c];
+            }
+            blur(&mut ch, w as usize, h as usize, r);
+            for (p, v) in px.iter_mut().zip(&ch) {
+                p[c] = *v;
+            }
+        }
+    }
+    Some(BlurredItem { x: lo.x as i32, y: lo.y as i32, w, h, px })
+}
+
+/// Накладывает размытый элемент поверх буфера.
+fn composite_blurred(acc: &mut [[f32; 4]], w: u32, h: u32, b: &BlurredItem) {
+    for sy in 0..b.h as i32 {
+        let y = b.y + sy;
+        if y < 0 || y >= h as i32 {
+            continue;
+        }
+        for sx in 0..b.w as i32 {
+            let x = b.x + sx;
+            if x < 0 || x >= w as i32 {
+                continue;
+            }
+            let s = b.px[(sy as u32 * b.w + sx as u32) as usize];
+            if s[3] <= 0.0 {
+                continue;
+            }
+            let d = &mut acc[(y as u32 * w + x as u32) as usize];
+            for i in 0..4 {
+                d[i] = s[i] + d[i] * (1.0 - s[3]);
+            }
+        }
+    }
+}
+
+/// Порог, ниже которого размытие не делаем.
+pub const MIN_BLUR: f32 = 0.05;
+
+/// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра.
 pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, w: u32, h: u32) -> RgbaImage {
     let mut acc = vec![[0.0f32; 4]; (w * h) as usize];
-    let view_inv = view.inverse();
     let layers = shadow_layers(items);
     for (index, item) in items.iter().enumerate() {
         for layer in layers.iter().filter(|l| l.before == index) {
@@ -312,36 +425,14 @@ pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, 
                 composite_shadow(&mut acc, w, h, &img, &layer.shadow);
             }
         }
-        let Some(img) = sprites.get(item.sprite) else { continue };
-        let m = view * item.world;
-        if m.matrix2.determinant().abs() < 1e-8 {
+        if item.blur > MIN_BLUR {
+            if let Some(b) = render_blurred(item, sprites, view, Some((w, h))) {
+                composite_blurred(&mut acc, w, h, &b);
+            }
             continue;
         }
-        let inv = m.inverse();
-        let corners = quad_corners(m, Vec2::new(img.width() as f32, img.height() as f32));
-        let lo = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
-        let hi = corners
-            .iter()
-            .fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c))
-            .ceil()
-            .min(Vec2::new(w as f32, h as f32));
-        for y in lo.y as u32..hi.y as u32 {
-            for x in lo.x as u32..hi.x as u32 {
-                let src = inv.transform_point2(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
-                let mut s = item.color.apply_premul(sample_premul(img, src.x, src.y));
-                if !item.masks.is_empty() {
-                    let k = crate::effects::mask_factor(&item.masks, view_inv.transform_point2(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
-                    s = s.map(|c| c * k);
-                }
-                if s[3] <= 0.0 {
-                    continue;
-                }
-                let d = &mut acc[(y * w + x) as usize];
-                for i in 0..4 {
-                    d[i] = s[i] + d[i] * (1.0 - s[3]);
-                }
-            }
-        }
+        let Some(img) = sprites.get(item.sprite) else { continue };
+        draw_item(&mut acc, w, h, item, img, view);
     }
     RgbaImage::from_fn(w, h, |x, y| {
         let [r, g, b, a] = acc[(y * w + x) as usize];
@@ -559,5 +650,42 @@ mod tests {
         rig.parts[arm].effect.shadow.clip = false;
         let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4);
         assert_eq!(img.get_pixel(9, 1)[3], 255);
+    }
+
+    #[test]
+    fn layer_blur() {
+        let mut rig = Rig::default();
+        let group = rig.add_part("group", None, Vec2::ZERO, None);
+        let id = rig.add_part("box", Some("box".into()), Vec2::ZERO, Some(group));
+        rig.parts[id].base.pos = Vec2::new(8.0, 8.0);
+        let mut lib = SpriteLib::new();
+        lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
+
+        // размытие группы действует на детей; площадь сохраняется, края расплываются
+        rig.parts[group].effect.blur = 4.0;
+        rig.parts[group].effect.blur_on = true;
+        let items = rig.evaluate(None, 0.0);
+        assert!((items[0].blur - 4.0).abs() < 1e-6);
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 20, 20);
+        let total: f32 = img.pixels().map(|p| p[3] as f32 / 255.0).sum();
+        assert!((total - 16.0).abs() < 0.3, "{total}");
+        assert!(img.get_pixel(6, 9)[3] > 0 && img.get_pixel(9, 9)[3] < 255);
+        // цвет не темнеет на краях (премультипликация)
+        assert_eq!(img.get_pixel(6, 9)[0], 255);
+
+        // размытия складываются, ключи состояния анимируют размытие
+        rig.parts[id].effect.blur = 3.0;
+        rig.parts[id].effect.blur_on = true;
+        assert!((rig.evaluate(None, 0.0)[0].blur - 5.0).abs() < 1e-5);
+        rig.states.push(State::new("s", 10));
+        let mut e = rig.parts[id].effect;
+        e.blur = 0.0;
+        rig.set_effect(id, Some(0), 0, e);
+        e.blur = 6.0;
+        rig.set_effect(id, Some(0), 8, e);
+        let st = &rig.states[0];
+        assert!((rig.effect_of(id, Some(st), 4.0).blur - 3.0).abs() < 1e-5);
+        let old: crate::effects::FxOffset = serde_json::from_str(r#"{"alpha":0.5,"brightness":0.0,"tint_amount":0.0}"#).unwrap();
+        assert_eq!(old.blur, 0.0);
     }
 }

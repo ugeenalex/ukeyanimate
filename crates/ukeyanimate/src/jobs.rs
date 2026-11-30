@@ -106,7 +106,7 @@ impl Jobs {
         self.spawn(move || {
             let r = crate::document::export_project(&project, project_dir.as_deref(), &out, only, &opts)
                 .map(|n| (n, out))
-                .map_err(|e| format!("{e:#}"));
+                .map_err(|e| crate::i18n::t_err(&e));
             JobResult::ExportDone(r)
         });
     }

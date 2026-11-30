@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use ukey_core::{History, KeyCopy, PartId, Project, State, Transform};
 
 use crate::textures::used_sprites;
+use crate::i18n::tr;
 
 pub const MAX_FRAME: u32 = 100_000;
 
@@ -19,6 +20,7 @@ pub enum FxTab {
     Alpha,
     Brightness,
     Tint,
+    Blur,
     Gradient,
     Shadow,
 }
@@ -111,7 +113,7 @@ impl Document {
             .as_deref()
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Без имени".into());
+            .unwrap_or_else(|| tr("Без имени").into());
         format!("{}{} — UKeyAnimate", if self.dirty { "• " } else { "" }, name)
     }
 

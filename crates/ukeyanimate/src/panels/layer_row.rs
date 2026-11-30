@@ -8,6 +8,7 @@ use crate::document::Document;
 use crate::icons;
 use crate::theme;
 use crate::widgets::icon_toggle;
+use crate::i18n::tr;
 
 /// Изменение из строки; применяется после прохода по всем строкам.
 pub enum RowAction {
@@ -68,9 +69,9 @@ fn cell(ui: &mut Ui, rect: Rect, index: usize, o: RowOptions) -> Ui {
 /// Шапка колонок: глаз и замок переключают все слои.
 pub fn header(ui: &mut Ui, doc: &Document, title: &str, o: RowOptions, acts: &mut Vec<RowAction>) -> Rect {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::PANEL);
-    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::SEPARATOR));
-    ui.painter().text(rect.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, title, crate::theme::title(), theme::TEXT);
+    ui.painter().rect_filled(rect, 0.0, theme::p().panel);
+    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::p().separator));
+    ui.painter().text(rect.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, title, crate::theme::title(), theme::p().text);
 
     let rig = &doc.project.rig;
     let ids: Vec<PartId> = rig.walk_tree().into_iter().map(|(p, _)| p).collect();
@@ -78,12 +79,12 @@ pub fn header(ui: &mut Ui, doc: &Document, title: &str, o: RowOptions, acts: &mu
     let all_locked = !ids.is_empty() && ids.iter().all(|id| rig.parts[*id].locked);
 
     let mut c = cell(ui, rect, 0, o);
-    if icon_toggle(&mut c, icons::EYE, all_visible, "Показать/скрыть все").clicked() {
+    if icon_toggle(&mut c, icons::EYE, all_visible, tr("Показать/скрыть все")).clicked() {
         acts.extend(ids.iter().map(|id| RowAction::Visible(*id, !all_visible)));
     }
     if o.lock {
         let mut c = cell(ui, rect, 1, o);
-        if icon_toggle(&mut c, if all_locked { icons::LOCK } else { icons::LOCK_OPEN }, all_locked, "Закрепить/открепить все").clicked() {
+        if icon_toggle(&mut c, if all_locked { icons::LOCK } else { icons::LOCK_OPEN }, all_locked, tr("Закрепить/открепить все")).clicked() {
             acts.extend(ids.iter().map(|id| RowAction::Lock(*id, !all_locked)));
         }
     }
@@ -108,22 +109,22 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let drop_hover = o.reparent && resp.dnd_hover_payload::<PartId>().is_some_and(|src| *src != id);
     let zone = pointer_y.map(|y| drop_zone(rect, y)).unwrap_or(DropZone::Inside);
     let bg = if selected {
-        theme::SELECTION
+        theme::p().selection
     } else if resp.hovered() {
-        Color32::from_rgb(42, 43, 48)
+        theme::p().row_hover
     } else {
-        Color32::from_rgb(33, 34, 37)
+        theme::p().row
     };
     painter.rect_filled(rect, 0.0, bg);
-    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::BG));
+    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::p().bg));
     if drop_hover {
         // подсказка, куда встанет строка: линия сверху/снизу или рамка «внутрь»
-        let s = Stroke::new(2.0, theme::ACCENT);
+        let s = Stroke::new(2.0, theme::p().accent);
         let x0 = rect.left() + 12.0 + if o.indent { depth as f32 * 16.0 } else { 0.0 };
         match zone {
             DropZone::Before => painter.line_segment([Pos2::new(x0, rect.top() + 1.0), Pos2::new(rect.right(), rect.top() + 1.0)], s),
             DropZone::After => painter.line_segment([Pos2::new(x0, rect.bottom() - 1.0), Pos2::new(rect.right(), rect.bottom() - 1.0)], s),
-            DropZone::Inside => painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside),
+            DropZone::Inside => painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::p().accent), egui::StrokeKind::Inside),
         };
     }
     painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())), 0.0, color);
@@ -134,8 +135,8 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
         let ar = Rect::from_min_size(Pos2::new(x_arrow, rect.top()), egui::vec2(18.0, rect.height()));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(ar).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
         let src = if part.collapsed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
-        let img = egui::Image::new(src).fit_to_exact_size(egui::vec2(14.0, 14.0)).tint(theme::TEXT_WEAK);
-        let hint = if part.collapsed { "Развернуть" } else { "Свернуть" };
+        let img = egui::Image::new(src).fit_to_exact_size(egui::vec2(14.0, 14.0)).tint(theme::p().text_weak);
+        let hint = if part.collapsed { tr("Развернуть") } else { tr("Свернуть") };
         if c.add(egui::Button::image(img).frame(false)).on_hover_text(hint).clicked() {
             acts.push(RowAction::Toggle(id));
         }
@@ -143,8 +144,8 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let x0 = x_arrow + 18.0;
     let icon = if part.sprite.is_some() { icons::IMAGE } else { icons::FOLDER };
     let icon_rect = Rect::from_center_size(Pos2::new(x0 + 8.0, rect.center().y), egui::vec2(16.0, 16.0));
-    egui::Image::new(icon).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
-    let name_color = if visible { theme::TEXT } else { theme::TEXT_WEAK };
+    egui::Image::new(icon).tint(theme::p().text_weak).paint_at(ui, icon_rect);
+    let name_color = if visible { theme::p().text } else { theme::p().text_weak };
     let name_rect = Rect::from_min_max(Pos2::new(x0 + 24.0, rect.top()), Pos2::new(rect.right() - right_width(o) - 6.0, rect.bottom()));
     let galley = painter.layout(part.name.clone(), crate::theme::body(), name_color, f32::INFINITY);
     let name_w = galley.size().x;
@@ -155,7 +156,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     if has_fx {
         let r = Rect::from_center_size(Pos2::new(name_rect.left() + name_w + 12.0, rect.center().y), egui::vec2(14.0, 14.0));
         if r.right() < name_rect.right() {
-            egui::Image::new(icons::FX).tint(theme::ACCENT).paint_at(ui, r);
+            egui::Image::new(icons::FX).tint(theme::p().accent).paint_at(ui, r);
             name_w += 20.0;
         }
     }
@@ -169,13 +170,13 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     // кнопки справа добавляются после строки и перехватывают её клики
     let mut i = 0;
     let mut c = cell(ui, rect, i, o);
-    if icon_toggle(&mut c, if visible { icons::EYE } else { icons::EYE_OFF }, visible, "Видимость").clicked() {
+    if icon_toggle(&mut c, if visible { icons::EYE } else { icons::EYE_OFF }, visible, tr("Видимость")).clicked() {
         acts.push(RowAction::Visible(id, !visible));
     }
     i += 1;
     if o.lock {
         let mut c = cell(ui, rect, i, o);
-        if icon_toggle(&mut c, if locked { icons::LOCK } else { icons::LOCK_OPEN }, locked, "Закрепить: нельзя выбрать и двигать во вьюпорте").clicked() {
+        if icon_toggle(&mut c, if locked { icons::LOCK } else { icons::LOCK_OPEN }, locked, tr("Закрепить: нельзя выбрать и двигать во вьюпорте")).clicked() {
             acts.push(RowAction::Lock(id, !locked));
         }
         i += 1;
@@ -201,8 +202,8 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
             if let Some(p) = ui.ctx().pointer_interact_pos() {
                 let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("layer-dnd"));
                 let n = if selected { doc.selected_roots().len() } else { 1 };
-                let label = if n > 1 { format!("{n} слоёв") } else { part.name.clone() };
-                ui.ctx().layer_painter(layer).text(p + egui::vec2(12.0, 4.0), egui::Align2::LEFT_TOP, label, crate::theme::body(), theme::TEXT);
+                let label = if n > 1 { crate::i18n::tf("{} слоёв", &[&n]) } else { part.name.clone() };
+                ui.ctx().layer_painter(layer).text(p + egui::vec2(12.0, 4.0), egui::Align2::LEFT_TOP, label, crate::theme::body(), theme::p().text);
             }
         }
         if let Some(src) = resp.dnd_release_payload::<PartId>() {
@@ -215,15 +216,15 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
             }
         }
         resp.context_menu(|ui| {
-            if ui.button("Выше").clicked() {
+            if ui.button(tr("Выше")).clicked() {
                 acts.push(RowAction::Reorder(id, -1));
                 ui.close();
             }
-            if ui.button("Ниже").clicked() {
+            if ui.button(tr("Ниже")).clicked() {
                 acts.push(RowAction::Reorder(id, 1));
                 ui.close();
             }
-            if ui.button("Сделать корневым").clicked() {
+            if ui.button(tr("Сделать корневым")).clicked() {
                 acts.push(RowAction::Drop(id, None));
                 ui.close();
             }

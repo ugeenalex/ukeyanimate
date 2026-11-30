@@ -5,6 +5,7 @@ use ukey_core::PartId;
 
 use crate::document::Document;
 use crate::textures::TextureCache;
+use crate::i18n::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -35,9 +36,9 @@ impl AlignTo {
 
     pub fn label(self) -> &'static str {
         match self {
-            AlignTo::Canvas => "Холст",
-            AlignTo::Primary => "Основная часть",
-            AlignTo::Selection => "Выделение",
+            AlignTo::Canvas => tr("Холст"),
+            AlignTo::Primary => tr("Основная часть"),
+            AlignTo::Selection => tr("Выделение"),
         }
     }
 }
