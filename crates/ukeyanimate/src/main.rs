@@ -2,6 +2,8 @@
 
 mod app;
 mod document;
+mod icons;
+mod jobs;
 mod panels;
 mod textures;
 mod util;

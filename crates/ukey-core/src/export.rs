@@ -116,14 +116,23 @@ pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, 
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ExportArea {
+    /// Общие границы содержимого всех кадров + отступ.
+    Trim { padding: u32 },
+    /// Фиксированный прямоугольник в мировых координатах (холст проекта).
+    Rect { min: Vec2, width: u32, height: u32 },
+}
+
+#[derive(Clone, Debug)]
 pub struct ExportOptions {
-    pub padding: u32,
+    pub area: ExportArea,
     pub write_frames: bool,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { padding: 2, write_frames: false }
+        Self { area: ExportArea::Trim { padding: 2 }, write_frames: false }
     }
 }
 
@@ -131,11 +140,18 @@ impl Default for ExportOptions {
 pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir: &Path, opts: &ExportOptions) -> Result<SheetMeta> {
     let state = &rig.states[si];
     let frames = state.length.max(1);
-    let (min, max) = state_bounds(rig, Some(si), frames, sprites).context("в состоянии нет видимых спрайтов")?;
-    let pad = opts.padding as f32;
-    let fw = (max.x - min.x + pad * 2.0) as u32;
-    let fh = (max.y - min.y + pad * 2.0) as u32;
-    let view = Affine2::from_translation(Vec2::splat(pad) - min);
+    let (fw, fh, view) = match opts.area {
+        ExportArea::Trim { padding } => {
+            let (min, max) = state_bounds(rig, Some(si), frames, sprites).context("в состоянии нет видимых спрайтов")?;
+            let pad = padding as f32;
+            let size = max - min + Vec2::splat(pad * 2.0);
+            (size.x as u32, size.y as u32, Affine2::from_translation(Vec2::splat(pad) - min))
+        }
+        ExportArea::Rect { min, width, height } => {
+            anyhow::ensure!(width > 0 && height > 0, "размер холста должен быть больше нуля");
+            (width, height, Affine2::from_translation(-min))
+        }
+    };
 
     let columns = (frames as f32).sqrt().ceil() as u32;
     let rows = frames.div_ceil(columns);
@@ -203,6 +219,10 @@ mod tests {
         lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
         let dir = std::env::temp_dir().join("ukey_export_test");
         let meta = export_state(&rig, 0, 12, &lib, &dir, &ExportOptions::default()).unwrap();
+        let canvas = ExportOptions { area: ExportArea::Rect { min: Vec2::new(-8.0, -8.0), width: 32, height: 16 }, write_frames: false };
+        let m2 = export_state(&rig, 0, 12, &lib, &dir.join("canvas"), &canvas).unwrap();
+        assert_eq!((m2.frame_width, m2.frame_height), (32, 16));
+        assert_eq!(m2.origin, [8.0, 8.0]);
         assert_eq!(meta.frame_count, 4);
         assert_eq!((meta.columns, meta.rows), (2, 2));
         assert_eq!(meta.frame_width, 4 + 10 + 4);

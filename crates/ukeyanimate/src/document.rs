@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use glam::Vec2;
-use ukey_core::export::{export_state, ExportOptions, SpriteLib};
+use ukey_core::export::{export_state, ExportArea, ExportOptions, SpriteLib};
 use ukey_core::project::resolve;
 use ukey_core::{History, PartId, Project, State, Transform};
 
 use crate::textures::used_sprites;
+
+pub const MAX_FRAME: u32 = 100_000;
 
 /// Открытый проект + состояние редактирования. Все изменения модели идут через методы,
 /// которые сначала делают `checkpoint()` — так undo работает единообразно.
@@ -121,13 +123,17 @@ impl Document {
         self.current_state().map_or(1, |s| s.length)
     }
 
+    /// Кадр не ограничен концом анимации — за маркером можно ставить ключи.
     pub fn clamp_frame(&mut self) {
-        self.frame = self.frame.min(self.length().saturating_sub(1));
+        if self.state.is_none() {
+            self.frame = 0;
+        }
     }
 
     pub fn set_frame(&mut self, f: i64) {
-        let len = self.length() as i64;
-        self.frame = f.rem_euclid(len.max(1)) as u32;
+        if self.state.is_some() {
+            self.frame = f.clamp(0, MAX_FRAME as i64) as u32;
+        }
     }
 
     pub fn toggle_play(&mut self) {
@@ -145,7 +151,7 @@ impl Document {
         while self.play_time >= step {
             self.play_time -= step;
             let next = self.frame + 1;
-            if next >= self.length() {
+            if next >= self.length() || self.frame >= self.length() {
                 if self.current_state().is_some_and(|s| s.looped) {
                     self.frame = 0;
                 } else {
@@ -222,6 +228,18 @@ impl Document {
         self.dirty = true;
     }
 
+    /// Видимость: в эталоне — свойство части, в состоянии — переопределение.
+    pub fn set_visible(&mut self, id: PartId, visible: bool) {
+        self.checkpoint();
+        match self.state {
+            None => self.project.rig.parts[id].visible = visible,
+            Some(si) => {
+                let base = self.project.rig.parts[id].visible;
+                self.project.rig.states[si].override_mut(id).visible = (visible != base).then_some(visible);
+            }
+        }
+    }
+
     /// Смена точки вращения без визуального сдвига части.
     pub fn set_pivot(&mut self, id: PartId, pivot: Vec2) {
         let part = &mut self.project.rig.parts[id];
@@ -262,24 +280,34 @@ impl Document {
 
     // ---------- экспорт ----------
 
-    pub fn load_sprite_lib(&self) -> SpriteLib {
-        let dir = self.dir();
-        used_sprites(&self.project.rig)
-            .into_iter()
-            .filter_map(|k| image::open(resolve(dir, k)).ok().map(|img| (k.to_owned(), img.to_rgba8())))
-            .collect()
-    }
-
-    pub fn export(&self, out: &Path, only: Option<usize>, opts: &ExportOptions) -> Result<usize> {
-        let lib = self.load_sprite_lib();
-        let rig = &self.project.rig;
-        let targets: Vec<usize> = match only {
-            Some(i) => vec![i],
-            None => (0..rig.states.len()).collect(),
+    pub fn export_options(&self, write_frames: bool, padding: u32) -> ExportOptions {
+        let c = self.project.canvas;
+        let area = if self.project.export_canvas {
+            ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height }
+        } else {
+            ExportArea::Trim { padding }
         };
-        for &si in &targets {
-            export_state(rig, si, self.project.fps, &lib, out, opts)?;
-        }
-        Ok(targets.len())
+        ExportOptions { area, write_frames }
     }
+}
+
+pub fn load_sprite_lib(project: &Project, dir: Option<&Path>) -> SpriteLib {
+    used_sprites(&project.rig)
+        .into_iter()
+        .filter_map(|k| image::open(resolve(dir, k)).ok().map(|img| (k.to_owned(), img.to_rgba8())))
+        .collect()
+}
+
+/// Экспорт выбранного или всех состояний. Работает со снимком проекта — можно звать из потока.
+pub fn export_project(project: &Project, dir: Option<&Path>, out: &Path, only: Option<usize>, opts: &ExportOptions) -> Result<usize> {
+    let lib = load_sprite_lib(project, dir);
+    let rig = &project.rig;
+    let targets: Vec<usize> = match only {
+        Some(i) => vec![i],
+        None => (0..rig.states.len()).collect(),
+    };
+    for &si in &targets {
+        export_state(rig, si, project.fps, &lib, out, opts)?;
+    }
+    Ok(targets.len())
 }

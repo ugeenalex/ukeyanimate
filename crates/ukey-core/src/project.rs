@@ -3,21 +3,58 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use glam::Vec2;
+
 use crate::rig::Rig;
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const EXTENSION: &str = "ukey";
 
+/// Рабочая область (холст), которая попадает в экспорт.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    /// Где внутри холста находится мировая точка (0,0). По умолчанию — центр низа (ноги персонажа).
+    pub origin: Vec2,
+}
+
+impl Default for Canvas {
+    fn default() -> Self {
+        Self { width: 256, height: 256, origin: Vec2::new(128.0, 224.0) }
+    }
+}
+
+impl Canvas {
+    /// Левый верхний угол холста в мировых координатах.
+    pub fn world_min(&self) -> Vec2 {
+        -self.origin
+    }
+
+    pub fn size(&self) -> Vec2 {
+        Vec2::new(self.width as f32, self.height as f32)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Project {
     pub version: u32,
     pub fps: u32,
+    #[serde(default)]
+    pub canvas: Canvas,
+    /// `true` — экспорт по холсту, `false` — по границам содержимого.
+    #[serde(default = "default_true")]
+    pub export_canvas: bool,
     pub rig: Rig,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Project {
     fn default() -> Self {
-        Self { version: FORMAT_VERSION, fps: 12, rig: Rig::default() }
+        Self { version: FORMAT_VERSION, fps: 12, canvas: Canvas::default(), export_canvas: true, rig: Rig::default() }
     }
 }
 

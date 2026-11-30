@@ -1,6 +1,7 @@
 use ukey_core::PartId;
 
 use crate::document::Document;
+use crate::icons;
 
 /// Действия, требующие файловых диалогов, выполняет App.
 pub enum HierarchyAction {
@@ -10,6 +11,10 @@ pub enum HierarchyAction {
 pub fn ui(ui: &mut egui::Ui, doc: &mut Document) -> Option<HierarchyAction> {
     let mut action = None;
 
+    if icons::button_text(ui, icons::SETTINGS, "Проект и холст").on_hover_text("Размер области экспорта, fps (Esc)").clicked() {
+        doc.selected = None;
+    }
+    ui.add_space(6.0);
     ui.heading("Состояния");
     states(ui, doc);
     ui.add_space(8.0);
@@ -17,13 +22,13 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document) -> Option<HierarchyAction> {
 
     ui.heading("Слои");
     ui.horizontal_wrapped(|ui| {
-        if ui.button("+ Спрайты…").on_hover_text("Импорт PNG как дочерних частей выбранной").clicked() {
+        if icons::button_text(ui, icons::IMAGE, "Спрайты…").on_hover_text("Импорт PNG как дочерних частей выбранной").clicked() {
             action = Some(HierarchyAction::ImportSprites);
         }
-        if ui.button("+ Группа").clicked() {
+        if icons::button_text(ui, icons::FOLDER, "Группа").on_hover_text("Пустой узел для группировки").clicked() {
             doc.add_group();
         }
-        if ui.add_enabled(doc.selected.is_some(), egui::Button::new("Удалить")).on_hover_text("Удалить с потомками (Del)").clicked() {
+        if icons::enabled_button(ui, doc.selected.is_some(), icons::TRASH, "Удалить с потомками (Del)").clicked() {
             doc.delete_selected();
         }
     });
@@ -33,6 +38,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document) -> Option<HierarchyAction> {
     let rows = doc.project.rig.walk_tree();
     let mut drop: Option<(PartId, Option<PartId>)> = None;
     let mut reorder: Option<(PartId, i32)> = None;
+    let mut toggle_vis: Option<(PartId, bool)> = None;
 
     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
         for (id, depth) in rows {
@@ -43,6 +49,11 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document) -> Option<HierarchyAction> {
             let selected = doc.selected == Some(id);
 
             let row = ui.horizontal(|ui| {
+                let eye = if visible { icons::EYE } else { icons::EYE_OFF };
+                let img = icons::image(eye, ui).tint(if visible { ui.visuals().text_color() } else { ui.visuals().weak_text_color() });
+                if ui.add(egui::Button::image(img).frame(false)).on_hover_text("Видимость").clicked() {
+                    toggle_vis = Some((id, !visible));
+                }
                 ui.add_space(depth as f32 * 14.0);
                 let text = egui::RichText::new(name);
                 let text = if is_group { text.italics() } else { text };
@@ -90,6 +101,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document) -> Option<HierarchyAction> {
     if let Some((id, parent)) = drop {
         doc.reparent(id, parent);
     }
+    if let Some((id, vis)) = toggle_vis {
+        doc.set_visible(id, vis);
+    }
     if let Some((id, delta)) = reorder {
         doc.checkpoint();
         doc.project.rig.move_sibling(id, delta);
@@ -111,14 +125,14 @@ fn states(ui: &mut egui::Ui, doc: &mut Document) {
         }
     }
     ui.horizontal(|ui| {
-        if ui.button("+ Новое").clicked() {
+        if icons::button_text(ui, icons::PLUS, "Состояние").clicked() {
             doc.add_state();
         }
         let has = doc.state.is_some();
-        if ui.add_enabled(has, egui::Button::new("Копия")).on_hover_text("Дублировать состояние").clicked() {
+        if icons::enabled_button(ui, has, icons::DUPLICATE, "Дублировать состояние").clicked() {
             doc.duplicate_state();
         }
-        if ui.add_enabled(has, egui::Button::new("Удалить")).on_hover_text("Удалить состояние").clicked() {
+        if icons::enabled_button(ui, has, icons::TRASH, "Удалить состояние").clicked() {
             doc.delete_state();
         }
     });

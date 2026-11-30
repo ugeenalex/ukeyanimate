@@ -73,6 +73,11 @@ impl State {
         &mut self.overrides[id]
     }
 
+    /// Последний кадр, на котором есть хоть один ключ.
+    pub fn last_key_frame(&self) -> Option<u32> {
+        self.tracks.values().filter_map(|t| t.key_frames().last().copied()).max()
+    }
+
     /// Убирает пустые записи, чтобы файл проекта не разрастался.
     pub fn compact(&mut self) {
         self.overrides.retain(|_, o| !o.is_empty());
@@ -279,7 +284,10 @@ impl Rig {
             Some(si) => {
                 let base = self.parts[id].base;
                 let off = Offset::between(&base, &t);
-                let tracks = self.states[si].tracks_mut(id);
+                let state = &mut self.states[si];
+                // ключ за маркером конца сдвигает конец анимации
+                state.length = state.length.max(frame + 1);
+                let tracks = state.tracks_mut(id);
                 let easing = tracks.easing_at(frame).unwrap_or_default();
                 tracks.set_key(frame, off, easing);
             }

@@ -2,6 +2,7 @@ use glam::Vec2;
 use ukey_core::{Easing, PartId};
 
 use crate::document::Document;
+use crate::icons;
 use crate::textures::TextureCache;
 
 pub enum InspectorAction {
@@ -31,7 +32,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &TextureCache) -> Option<I
     }
 
     let Some(id) = doc.selected.filter(|id| doc.project.rig.parts.contains_key(*id)) else {
-        ui.weak("Ничего не выбрано");
+        project_section(ui, doc);
         return None;
     };
 
@@ -77,7 +78,7 @@ fn sprite_section(ui: &mut egui::Ui, doc: &mut Document, tex: &TextureCache, id:
     }
     ui.horizontal(|ui| {
         let hint = if doc.state.is_some() { "Заменить только в этом состоянии" } else { "Заменить в эталоне — изменится во всех состояниях" };
-        if ui.button("Заменить…").on_hover_text(hint).clicked() {
+        if icons::button_text(ui, icons::IMAGE, "Заменить…").on_hover_text(hint).clicked() {
             *action = Some(InspectorAction::ReplaceSprite(id));
         }
         if let (Some(si), Some(_)) = (doc.state, &overridden) {
@@ -124,21 +125,19 @@ fn transform_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
         doc.write_local(id, t);
     }
 
-    // pivot — свойство эталона, не анимируется
+    // pivot — общий для всех состояний, не анимируется
     let mut pivot = doc.project.rig.parts[id].pivot;
     let mut pchanged = false;
-    ui.add_enabled_ui(doc.state.is_none(), |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Pivot");
-            for v in [&mut pivot.x, &mut pivot.y] {
-                let r = ui.add(egui::DragValue::new(v).speed(0.5).max_decimals(1));
-                track(doc, &r);
-                pchanged |= r.changed();
-            }
-        });
+    ui.horizontal(|ui| {
+        ui.label("Центр вращения");
+        for v in [&mut pivot.x, &mut pivot.y] {
+            let r = ui.add(egui::DragValue::new(v).speed(0.5).max_decimals(1));
+            track(doc, &r);
+            pchanged |= r.changed();
+        }
     })
     .response
-    .on_disabled_hover_text("Точка вращения редактируется в эталоне");
+    .on_hover_text("В пикселях изображения. Во вьюпорте — перетащите жёлтую точку");
     if pchanged {
         doc.set_pivot(id, Vec2::new(pivot.x, pivot.y));
     }
@@ -193,6 +192,52 @@ fn misc_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
                 o.z = (z != bz).then_some(z);
             }
         }
+        doc.dirty = true;
+    }
+}
+
+/// Настройки проекта: холст экспорта и fps. Показываются, когда ничего не выбрано.
+fn project_section(ui: &mut egui::Ui, doc: &mut Document) {
+    ui.heading("Проект");
+    ui.weak("Ничего не выбрано — настройки проекта");
+    ui.add_space(4.0);
+
+    let mut c = doc.project.canvas;
+    let mut export_canvas = doc.project.export_canvas;
+    let mut changed = false;
+    egui::Grid::new("canvas").num_columns(3).spacing([6.0, 4.0]).show(ui, |ui| {
+        ui.label("Холст");
+        for v in [&mut c.width, &mut c.height] {
+            let r = ui.add(egui::DragValue::new(v).range(1..=8192).suffix(" px"));
+            track(doc, &r);
+            changed |= r.changed();
+        }
+        ui.end_row();
+        ui.label("Начало (0,0)");
+        for v in [&mut c.origin.x, &mut c.origin.y] {
+            let r = ui.add(egui::DragValue::new(v).speed(1.0).max_decimals(0));
+            track(doc, &r);
+            changed |= r.changed();
+        }
+        ui.end_row();
+    });
+    ui.horizontal(|ui| {
+        for (label, x, y) in [("низ-центр", 0.5, 1.0), ("центр", 0.5, 0.5), ("лево-верх", 0.0, 0.0)] {
+            if ui.small_button(label).clicked() {
+                doc.checkpoint();
+                c.origin = Vec2::new((c.width as f32 * x).round(), (c.height as f32 * y).round());
+                changed = true;
+            }
+        }
+    });
+    let r = ui.checkbox(&mut export_canvas, "Экспортировать по холсту").on_hover_text("Выкл. — кадр обрезается по содержимому всех кадров");
+    if r.changed() {
+        doc.checkpoint();
+        changed = true;
+    }
+    if changed {
+        doc.project.canvas = c;
+        doc.project.export_canvas = export_canvas;
         doc.dirty = true;
     }
 }

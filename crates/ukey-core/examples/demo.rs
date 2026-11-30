@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use glam::Vec2;
 use image::{Rgba, RgbaImage};
-use ukey_core::export::{export_state, ExportOptions, SpriteLib};
+use ukey_core::export::{export_state, ExportArea, ExportOptions, SpriteLib};
+use ukey_core::project::Canvas;
 use ukey_core::{Easing, Offset, Project, State};
 
 fn rect_img(w: u32, h: u32, c: [u8; 3]) -> RgbaImage {
@@ -42,7 +43,7 @@ fn main() -> anyhow::Result<()> {
         lib.insert(key, img.clone());
     }
 
-    let mut p = Project::default();
+    let mut p = Project { canvas: Canvas { width: 200, height: 230, origin: Vec2::new(100.0, 175.0) }, ..Default::default() };
     let rig = &mut p.rig;
     let body = rig.add_part("Тело", Some("parts/body.png".into()), Vec2::new(30.0, 45.0), None);
     let head = rig.add_part("Голова", Some("parts/head.png".into()), Vec2::new(28.0, 50.0), Some(body));
@@ -80,8 +81,10 @@ fn main() -> anyhow::Result<()> {
     let project_path = dir.join("demo.ukey");
     p.save(&project_path)?;
     let out = dir.join("export");
+    let c = p.canvas;
+    let opts = ExportOptions { area: ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height }, write_frames: false };
     for si in 0..p.rig.states.len() {
-        let meta = export_state(&p.rig, si, p.fps, &lib, &out, &ExportOptions::default())?;
+        let meta = export_state(&p.rig, si, p.fps, &lib, &out, &opts)?;
         println!("{}: {} кадров {}x{} → {}", meta.state, meta.frame_count, meta.frame_width, meta.frame_height, meta.image);
     }
     println!("Проект: {}", project_path.display());

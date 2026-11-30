@@ -1,10 +1,9 @@
 use std::path::PathBuf;
 
 use egui::{Key, KeyboardShortcut, Modifiers};
-use ukey_core::export::ExportOptions;
-use ukey_core::project::EXTENSION;
 
 use crate::document::Document;
+use crate::jobs::{After, JobResult, Jobs};
 use crate::panels::hierarchy::{self, HierarchyAction};
 use crate::panels::inspector::{self, InspectorAction};
 use crate::panels::timeline::{self, Timeline};
@@ -18,13 +17,7 @@ const SC_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key:
 const SC_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SC_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 
-/// Что сделать после подтверждения «сохранить изменения?».
-#[derive(Clone)]
-enum Pending {
-    New,
-    Open(Option<PathBuf>),
-    Quit,
-}
+const SIDE_W: f32 = 260.0;
 
 pub struct App {
     doc: Document,
@@ -32,9 +25,12 @@ pub struct App {
     viewport: Viewport,
     timeline: Timeline,
     onion: Onion,
-    export_opts: ExportOptions,
+    jobs: Jobs,
+    trim_padding: u32,
+    write_frames: bool,
     status: Option<(String, bool)>,
-    pending: Option<Pending>,
+    /// Отложенное действие, ждущее ответа «сохранить изменения?».
+    pending: Option<After>,
     allow_close: bool,
     seen_revision: u64,
     last_title: String,
@@ -43,13 +39,16 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         let mut app = Self {
             doc: Document::default(),
             textures: TextureCache::default(),
             viewport: Viewport::default(),
             timeline: Timeline::default(),
             onion: Onion::default(),
-            export_opts: ExportOptions::default(),
+            jobs: Jobs::new(cc.egui_ctx.clone()),
+            trim_padding: 2,
+            write_frames: false,
             status: None,
             pending: None,
             allow_close: false,
@@ -72,26 +71,21 @@ impl App {
 
     // ---------- файлы ----------
 
-    fn request(&mut self, p: Pending) {
+    /// Действие, которое может потерять несохранённые изменения.
+    fn request(&mut self, after: After) {
         if self.doc.dirty {
-            self.pending = Some(p);
+            self.pending = Some(after);
         } else {
-            self.run_pending(p);
+            self.run(after);
         }
     }
 
-    fn run_pending(&mut self, p: Pending) {
-        match p {
-            Pending::New => self.replace_doc(Document::default()),
-            Pending::Open(path) => {
-                let path = path.or_else(|| rfd::FileDialog::new().add_filter("UKeyAnimate", &[EXTENSION]).pick_file());
-                if let Some(path) = path {
-                    self.open_path(path);
-                }
-            }
-            Pending::Quit => {
-                self.allow_close = true;
-            }
+    fn run(&mut self, after: After) {
+        match after {
+            After::Nothing => {}
+            After::New => self.replace_doc(Document::default()),
+            After::Open => self.jobs.pick_open(self.doc.dir()),
+            After::Quit => self.allow_close = true,
         }
     }
 
@@ -111,17 +105,20 @@ impl App {
         self.viewport.reset_camera();
     }
 
-    /// `true`, если сохранено.
-    fn save(&mut self, save_as: bool) -> bool {
-        let path = match (&self.doc.path, save_as) {
-            (Some(p), false) => Some(p.clone()),
-            _ => rfd::FileDialog::new()
-                .add_filter("UKeyAnimate", &[EXTENSION])
-                .set_file_name(format!("character.{EXTENSION}"))
-                .save_file()
-                .map(|p| if p.extension().is_none() { p.with_extension(EXTENSION) } else { p }),
-        };
-        let Some(path) = path else { return false };
+    /// Сохраняет; если пути нет — открывает диалог, а `after` выполнится после выбора файла.
+    fn save(&mut self, save_as: bool, after: After) {
+        match (&self.doc.path, save_as) {
+            (Some(p), false) => {
+                let p = p.clone();
+                if self.save_to(p) {
+                    self.run(after);
+                }
+            }
+            _ => self.jobs.pick_save(self.doc.dir(), after),
+        }
+    }
+
+    fn save_to(&mut self, path: PathBuf) -> bool {
         match self.doc.save_to(&path) {
             Ok(()) => {
                 self.textures.clear(); // ключи спрайтов могли стать относительными
@@ -135,51 +132,50 @@ impl App {
         }
     }
 
-    fn import_sprites(&mut self) {
-        let mut dlg = rfd::FileDialog::new().add_filter("PNG", &["png"]);
-        if let Some(dir) = self.doc.dir() {
-            dlg = dlg.set_directory(dir);
-        }
-        if let Some(paths) = dlg.pick_files() {
-            let n = self.doc.import_sprites(&paths);
-            self.info(format!("Импортировано спрайтов: {n}"));
-        }
-    }
-
-    fn replace_sprite(&mut self, id: ukey_core::PartId) {
-        let mut dlg = rfd::FileDialog::new().add_filter("PNG", &["png"]);
-        if let Some(dir) = self.doc.dir() {
-            dlg = dlg.set_directory(dir);
-        }
-        let Some(path) = dlg.pick_file() else { return };
-        let key = self.doc.sprite_key(&path);
-        self.doc.checkpoint();
-        match self.doc.state {
-            None => self.doc.project.rig.parts[id].sprite = Some(key),
-            Some(si) => self.doc.project.rig.states[si].override_mut(id).sprite = Some(key),
-        }
-    }
-
     fn export(&mut self, only_current: bool) {
         if self.doc.project.rig.states.is_empty() {
             return self.error("Нет состояний для экспорта");
         }
-        let only = if only_current {
-            match self.doc.state {
-                Some(s) => Some(s),
-                None => return self.error("Выберите состояние для экспорта"),
-            }
-        } else {
-            None
+        let only = match (only_current, self.doc.state) {
+            (false, _) => None,
+            (true, Some(s)) => Some(s),
+            (true, None) => return self.error("Выберите состояние для экспорта"),
         };
-        let mut dlg = rfd::FileDialog::new();
-        if let Some(dir) = self.doc.dir() {
-            dlg = dlg.set_directory(dir);
-        }
-        let Some(out) = dlg.pick_folder() else { return };
-        match self.doc.export(&out, only, &self.export_opts) {
-            Ok(n) => self.info(format!("Экспортировано состояний: {n} в {}", out.display())),
-            Err(e) => self.error(format!("Ошибка экспорта: {e:#}")),
+        self.jobs.pick_export_dir(self.doc.dir(), only);
+    }
+
+    fn handle_job(&mut self, r: JobResult) {
+        match r {
+            JobResult::OpenPicked(Some(p)) => self.open_path(p),
+            JobResult::SavePicked(Some(p), after) => {
+                if self.save_to(p) {
+                    self.run(after);
+                }
+            }
+            JobResult::ImportPicked(paths) if !paths.is_empty() => {
+                let n = self.doc.import_sprites(&paths);
+                self.info(format!("Импортировано спрайтов: {n}"));
+            }
+            JobResult::ReplacePicked { part, state, path: Some(path) } => {
+                if !self.doc.project.rig.parts.contains_key(part) {
+                    return;
+                }
+                let key = self.doc.sprite_key(&path);
+                self.doc.checkpoint();
+                match state.filter(|s| *s < self.doc.project.rig.states.len()) {
+                    None => self.doc.project.rig.parts[part].sprite = Some(key),
+                    Some(si) => self.doc.project.rig.states[si].override_mut(part).sprite = Some(key),
+                }
+            }
+            JobResult::ExportPicked { dir: Some(out), only } => {
+                let opts = self.doc.export_options(self.write_frames, self.trim_padding);
+                let dir = self.doc.dir().map(|d| d.to_path_buf());
+                self.jobs.export(self.doc.project.clone(), dir, out, only, opts);
+                self.info("Экспорт…");
+            }
+            JobResult::ExportDone(Ok((n, out))) => self.info(format!("Экспортировано состояний: {n} в {}", out.display())),
+            JobResult::ExportDone(Err(e)) => self.error(format!("Ошибка экспорта: {e}")),
+            _ => {} // диалог отменён
         }
     }
 
@@ -193,13 +189,13 @@ impl App {
             self.doc.undo();
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_SAVE)) {
-            self.save(false);
+            self.save(false, After::Nothing);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_OPEN)) {
-            self.request(Pending::Open(None));
+            self.request(After::Open);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_NEW)) {
-            self.request(Pending::New);
+            self.request(After::New);
         }
 
         // одиночные клавиши — только когда не печатаем в поле ввода
@@ -219,6 +215,9 @@ impl App {
         if pressed(Key::Home) {
             self.doc.frame = 0;
         }
+        if pressed(Key::End) && self.doc.state.is_some() {
+            self.doc.frame = self.doc.length().saturating_sub(1);
+        }
         if pressed(Key::K) {
             timeline::add_key(&mut self.doc);
         }
@@ -231,26 +230,29 @@ impl App {
         if pressed(Key::O) {
             self.onion.enabled = !self.onion.enabled;
         }
+        if pressed(Key::Escape) {
+            self.doc.selected = None;
+        }
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("Файл", |ui| {
                 if ui.button("Новый   Ctrl+N").clicked() {
-                    self.request(Pending::New);
+                    self.request(After::New);
                 }
                 if ui.button("Открыть…   Ctrl+O").clicked() {
-                    self.request(Pending::Open(None));
+                    self.request(After::Open);
                 }
                 if ui.button("Сохранить   Ctrl+S").clicked() {
-                    self.save(false);
+                    self.save(false, After::Nothing);
                 }
                 if ui.button("Сохранить как…").clicked() {
-                    self.save(true);
+                    self.save(true, After::Nothing);
                 }
                 ui.separator();
                 if ui.button("Импорт спрайтов…").clicked() {
-                    self.import_sprites();
+                    self.jobs.pick_import(self.doc.dir());
                 }
                 if ui.button("Перезагрузить изображения").on_hover_text("После правки PNG во внешнем редакторе").clicked() {
                     self.textures.clear();
@@ -262,8 +264,12 @@ impl App {
                 if ui.button("Экспорт всех состояний…").clicked() {
                     self.export(false);
                 }
-                ui.add(egui::DragValue::new(&mut self.export_opts.padding).range(0..=64).prefix("отступ кадра: ").suffix(" px"));
-                ui.checkbox(&mut self.export_opts.write_frames, "Также отдельные PNG кадров");
+                ui.checkbox(&mut self.doc.project.export_canvas, "Кадр = холст проекта");
+                ui.add_enabled(
+                    !self.doc.project.export_canvas,
+                    egui::DragValue::new(&mut self.trim_padding).range(0..=64).prefix("отступ при обрезке: ").suffix(" px"),
+                );
+                ui.checkbox(&mut self.write_frames, "Также отдельные PNG кадров");
                 ui.separator();
                 if ui.button("Выход").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -276,6 +282,10 @@ impl App {
                 if ui.add_enabled(self.doc.history.can_redo(), egui::Button::new("Повторить   Ctrl+Shift+Z")).clicked() {
                     self.doc.redo();
                 }
+                ui.separator();
+                if ui.button("Снять выделение   Esc").on_hover_text("Покажет настройки проекта и холста").clicked() {
+                    self.doc.selected = None;
+                }
             });
             ui.menu_button("Вид", |ui| {
                 if ui.button("Сбросить камеру").clicked() {
@@ -285,6 +295,9 @@ impl App {
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.jobs.busy {
+                    ui.spinner();
+                }
                 if let Some((msg, err)) = &self.status {
                     let color = if *err { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
                     ui.label(egui::RichText::new(msg).color(color));
@@ -294,7 +307,7 @@ impl App {
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
-        let Some(pending) = self.pending.clone() else { return };
+        let Some(after) = self.pending.clone() else { return };
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
             ui.heading("Есть несохранённые изменения");
@@ -314,20 +327,15 @@ impl App {
         match choice {
             Some(1) => {
                 self.pending = None;
-                if self.save(false) {
-                    self.run_pending(pending);
-                }
+                self.save(false, after);
             }
             Some(2) => {
                 self.pending = None;
                 self.doc.dirty = false;
-                self.run_pending(pending);
+                self.run(after);
             }
             Some(_) => self.pending = None,
             None => {}
-        }
-        if self.allow_close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 }
@@ -336,10 +344,14 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
+        while let Some(r) = self.jobs.poll() {
+            self.handle_job(r);
+        }
+
         // закрытие окна с несохранёнными изменениями
         if ctx.input(|i| i.viewport().close_requested()) && self.doc.dirty && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(Pending::Quit);
+            self.pending = Some(After::Quit);
         }
 
         self.shortcuts(&ctx);
@@ -351,18 +363,22 @@ impl eframe::App for App {
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
 
         let mut h_action = None;
-        egui::Panel::left("hierarchy").resizable(true).default_size(240.0).show(ui, |ui| {
-            h_action = hierarchy::ui(ui, &mut self.doc);
+        egui::Panel::left("hierarchy").resizable(true).default_size(SIDE_W).min_size(200.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                h_action = hierarchy::ui(ui, &mut self.doc);
+            });
         });
 
         let mut i_action = None;
-        egui::Panel::right("inspector").resizable(true).default_size(260.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+        // фиксированная ширина: панель не «скачет» при смене выделения
+        egui::Panel::right("inspector").resizable(true).default_size(SIDE_W + 20.0).min_size(240.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 i_action = inspector::ui(ui, &mut self.doc, &self.textures);
             });
         });
 
-        egui::Panel::bottom("timeline").resizable(true).default_size(220.0).show(ui, |ui| {
+        egui::Panel::bottom("timeline").resizable(true).default_size(230.0).min_size(120.0).show(ui, |ui| {
             self.timeline.ui(ui, &mut self.doc, &mut self.onion);
         });
 
@@ -371,13 +387,16 @@ impl eframe::App for App {
         });
 
         if let Some(HierarchyAction::ImportSprites) = h_action {
-            self.import_sprites();
+            self.jobs.pick_import(self.doc.dir());
         }
         if let Some(InspectorAction::ReplaceSprite(id)) = i_action {
-            self.replace_sprite(id);
+            self.jobs.pick_replace(self.doc.dir(), id, self.doc.state);
         }
 
         self.confirm_dialog(&ctx);
+        if self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
 
         if self.seen_revision != self.doc.revision {
             self.seen_revision = self.doc.revision;

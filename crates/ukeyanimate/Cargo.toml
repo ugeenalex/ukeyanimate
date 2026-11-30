@@ -12,6 +12,7 @@ path = "src/main.rs"
 ukey-core = { path = "../ukey-core" }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }
 egui = "0.37"
+egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 glam.workspace = true
 image.workspace = true
 anyhow.workspace = true
