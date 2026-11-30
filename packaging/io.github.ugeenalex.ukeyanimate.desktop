@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=UKeyAnimate
+GenericName=Cutout Animation Editor
+GenericName[ru]=Редактор перекладной анимации
+Comment=Keyframe cutout animation for game sprites
+Comment[ru]=Перекладная анимация по ключам для игровых спрайтов
+Exec=ukeyanimate %f
+Icon=io.github.ugeenalex.ukeyanimate
+Terminal=false
+Categories=Graphics;2DGraphics;Development;
+MimeType=application/x-ukeyanimate;
+Keywords=animation;cutout;sprite;spritesheet;gamedev;
+StartupWMClass=io.github.ugeenalex.ukeyanimate

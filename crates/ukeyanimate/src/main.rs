@@ -1,0 +1,22 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod document;
+mod panels;
+mod textures;
+mod util;
+
+pub const APP_ID: &str = "io.github.ugeenalex.ukeyanimate";
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("UKeyAnimate")
+            .with_app_id(APP_ID)
+            .with_inner_size([1400.0, 860.0])
+            .with_min_inner_size([900.0, 560.0]),
+        ..Default::default()
+    };
+    let open = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    eframe::run_native("UKeyAnimate", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, open)))))
+}

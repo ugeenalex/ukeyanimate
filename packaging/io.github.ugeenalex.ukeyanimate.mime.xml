@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-ukeyanimate">
+    <comment>UKeyAnimate project</comment>
+    <comment xml:lang="ru">Проект UKeyAnimate</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.ukey"/>
+  </mime-type>
+</mime-info>

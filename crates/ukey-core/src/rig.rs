@@ -1,0 +1,373 @@
+use glam::{Affine2, Vec2};
+use serde::{Deserialize, Serialize};
+use slotmap::{new_key_type, SecondaryMap, SlotMap};
+
+use crate::anim::PartTracks;
+use crate::transform::{Offset, Transform};
+
+new_key_type! {
+    pub struct PartId;
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Part {
+    pub name: String,
+    pub parent: Option<PartId>,
+    /// Порядок обхода детей. Итоговый порядок отрисовки задаёт `z`, при равенстве — порядок обхода.
+    pub children: Vec<PartId>,
+    /// Путь к изображению (относительно файла проекта, если возможно). `None` — пустой узел-группа.
+    pub sprite: Option<String>,
+    /// Точка вращения в пикселях изображения.
+    pub pivot: Vec2,
+    pub base: Transform,
+    pub z: i32,
+    pub visible: bool,
+}
+
+/// Отличия состояния от эталона. `None` = берётся значение эталона.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Override {
+    pub sprite: Option<String>,
+    pub visible: Option<bool>,
+    pub z: Option<i32>,
+}
+
+impl Override {
+    pub fn is_empty(&self) -> bool {
+        self.sprite.is_none() && self.visible.is_none() && self.z.is_none()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct State {
+    pub name: String,
+    /// Длина в кадрах.
+    pub length: u32,
+    pub looped: bool,
+    pub overrides: SecondaryMap<PartId, Override>,
+    pub tracks: SecondaryMap<PartId, PartTracks>,
+}
+
+impl State {
+    pub fn new(name: impl Into<String>, length: u32) -> Self {
+        Self {
+            name: name.into(),
+            length: length.max(1),
+            looped: true,
+            overrides: SecondaryMap::new(),
+            tracks: SecondaryMap::new(),
+        }
+    }
+
+    pub fn tracks_mut(&mut self, id: PartId) -> &mut PartTracks {
+        if !self.tracks.contains_key(id) {
+            self.tracks.insert(id, PartTracks::default());
+        }
+        &mut self.tracks[id]
+    }
+
+    pub fn override_mut(&mut self, id: PartId) -> &mut Override {
+        if !self.overrides.contains_key(id) {
+            self.overrides.insert(id, Override::default());
+        }
+        &mut self.overrides[id]
+    }
+
+    /// Убирает пустые записи, чтобы файл проекта не разрастался.
+    pub fn compact(&mut self) {
+        self.overrides.retain(|_, o| !o.is_empty());
+        self.tracks.retain(|_, t| !t.is_empty());
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DrawItem<'a> {
+    pub part: PartId,
+    pub sprite: &'a str,
+    pub world: Affine2,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Rig {
+    pub parts: SlotMap<PartId, Part>,
+    pub roots: Vec<PartId>,
+    pub states: Vec<State>,
+}
+
+impl Rig {
+    // ---------- структура ----------
+
+    pub fn add_part(&mut self, name: impl Into<String>, sprite: Option<String>, pivot: Vec2, parent: Option<PartId>) -> PartId {
+        let parent = parent.filter(|p| self.parts.contains_key(*p));
+        let id = self.parts.insert(Part {
+            name: name.into(),
+            parent,
+            children: Vec::new(),
+            sprite,
+            pivot,
+            base: Transform { pos: pivot, ..Default::default() },
+            z: 0,
+            visible: true,
+        });
+        self.siblings_mut(parent).push(id);
+        id
+    }
+
+    fn siblings_mut(&mut self, parent: Option<PartId>) -> &mut Vec<PartId> {
+        match parent {
+            Some(p) => &mut self.parts[p].children,
+            None => &mut self.roots,
+        }
+    }
+
+    pub fn siblings(&self, parent: Option<PartId>) -> &[PartId] {
+        match parent {
+            Some(p) => &self.parts[p].children,
+            None => &self.roots,
+        }
+    }
+
+    /// Удаляет часть вместе с потомками и чистит все ссылки из состояний.
+    pub fn remove_part(&mut self, id: PartId) {
+        let Some(part) = self.parts.get(id) else { return };
+        let parent = part.parent;
+        self.siblings_mut(parent).retain(|c| *c != id);
+        let mut stack = vec![id];
+        while let Some(cur) = stack.pop() {
+            if let Some(p) = self.parts.remove(cur) {
+                stack.extend(p.children);
+            }
+            for s in &mut self.states {
+                s.overrides.remove(cur);
+                s.tracks.remove(cur);
+            }
+        }
+    }
+
+    /// `true`, если `ancestor` — предок `id` (или совпадает с ним).
+    pub fn is_ancestor(&self, ancestor: PartId, id: PartId) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if c == ancestor {
+                return true;
+            }
+            cur = self.parts.get(c).and_then(|p| p.parent);
+        }
+        false
+    }
+
+    /// Перепривязка с сохранением мировой позиции в базовой позе.
+    pub fn reparent(&mut self, id: PartId, new_parent: Option<PartId>, index: Option<usize>) -> bool {
+        if !self.parts.contains_key(id) {
+            return false;
+        }
+        if let Some(np) = new_parent {
+            if !self.parts.contains_key(np) || self.is_ancestor(id, np) {
+                return false;
+            }
+        }
+        let world = self.base_world(id);
+        let old_parent = self.parts[id].parent;
+        self.siblings_mut(old_parent).retain(|c| *c != id);
+
+        let siblings = self.siblings_mut(new_parent);
+        let idx = index.unwrap_or(siblings.len()).min(siblings.len());
+        siblings.insert(idx, id);
+
+        let parent_world = new_parent.map_or(Affine2::IDENTITY, |p| self.base_world(p));
+        let part = &mut self.parts[id];
+        part.parent = new_parent;
+        part.base = Transform::from_affine(parent_world.inverse() * world, part.pivot);
+        true
+    }
+
+    /// Сдвиг среди соседей (порядок обхода).
+    pub fn move_sibling(&mut self, id: PartId, delta: i32) {
+        let parent = self.parts[id].parent;
+        let sib = self.siblings_mut(parent);
+        if let Some(i) = sib.iter().position(|c| *c == id) {
+            let j = (i as i32 + delta).clamp(0, sib.len() as i32 - 1) as usize;
+            sib.swap(i, j);
+        }
+    }
+
+    /// Обход в глубину: (id, глубина).
+    pub fn walk_tree(&self) -> Vec<(PartId, usize)> {
+        let mut out = Vec::with_capacity(self.parts.len());
+        let mut stack: Vec<(PartId, usize)> = self.roots.iter().rev().map(|r| (*r, 0)).collect();
+        while let Some((id, depth)) = stack.pop() {
+            out.push((id, depth));
+            if let Some(p) = self.parts.get(id) {
+                stack.extend(p.children.iter().rev().map(|c| (*c, depth + 1)));
+            }
+        }
+        out
+    }
+
+    // ---------- вычисление позы ----------
+
+    /// Локальная трансформация части. `state = None` — эталон.
+    pub fn local(&self, id: PartId, state: Option<&State>, frame: f32) -> Transform {
+        let part = &self.parts[id];
+        match state.and_then(|s| s.tracks.get(id)) {
+            Some(tr) => tr.sample(frame).apply(&part.base),
+            None => part.base,
+        }
+    }
+
+    pub fn world(&self, id: PartId, state: Option<&State>, frame: f32) -> Affine2 {
+        let part = &self.parts[id];
+        let local = self.local(id, state, frame).to_affine(part.pivot);
+        match part.parent {
+            Some(p) => self.world(p, state, frame) * local,
+            None => local,
+        }
+    }
+
+    pub fn parent_world(&self, id: PartId, state: Option<&State>, frame: f32) -> Affine2 {
+        self.parts[id].parent.map_or(Affine2::IDENTITY, |p| self.world(p, state, frame))
+    }
+
+    pub fn base_world(&self, id: PartId) -> Affine2 {
+        self.world(id, None, 0.0)
+    }
+
+    pub fn sprite_of<'a>(&'a self, id: PartId, state: Option<&'a State>) -> Option<&'a str> {
+        let o = state.and_then(|s| s.overrides.get(id));
+        o.and_then(|o| o.sprite.as_deref()).or(self.parts[id].sprite.as_deref())
+    }
+
+    pub fn visible_of(&self, id: PartId, state: Option<&State>) -> bool {
+        let o = state.and_then(|s| s.overrides.get(id));
+        o.and_then(|o| o.visible).unwrap_or(self.parts[id].visible)
+    }
+
+    pub fn z_of(&self, id: PartId, state: Option<&State>) -> i32 {
+        let o = state.and_then(|s| s.overrides.get(id));
+        o.and_then(|o| o.z).unwrap_or(self.parts[id].z)
+    }
+
+    /// Итоговый список отрисовки (от дальнего к ближнему). Общий для вьюпорта, onion skin и экспорта.
+    pub fn evaluate<'a>(&'a self, state: Option<&'a State>, frame: f32) -> Vec<DrawItem<'a>> {
+        let mut out: Vec<(i32, usize, DrawItem<'a>)> = Vec::with_capacity(self.parts.len());
+        let mut stack: Vec<(PartId, Affine2)> =
+            self.roots.iter().rev().map(|r| (*r, Affine2::IDENTITY)).collect();
+        while let Some((id, parent)) = stack.pop() {
+            // Невидимая часть скрывает и потомков — как у слоёв в редакторах.
+            if !self.visible_of(id, state) {
+                continue;
+            }
+            let part = &self.parts[id];
+            let world = parent * self.local(id, state, frame).to_affine(part.pivot);
+            if let Some(sprite) = self.sprite_of(id, state) {
+                let order = out.len();
+                out.push((self.z_of(id, state), order, DrawItem { part: id, sprite, world }));
+            }
+            stack.extend(part.children.iter().rev().map(|c| (*c, world)));
+        }
+        out.sort_by_key(|(z, order, _)| (*z, *order));
+        out.into_iter().map(|(_, _, d)| d).collect()
+    }
+
+    // ---------- редактирование позы ----------
+
+    /// Устанавливает итоговую локальную трансформацию части.
+    /// В эталоне меняет базу, в состоянии — ставит ключ на `frame`.
+    pub fn set_local(&mut self, id: PartId, state: Option<usize>, frame: u32, t: Transform) {
+        match state {
+            None => self.parts[id].base = t,
+            Some(si) => {
+                let base = self.parts[id].base;
+                let off = Offset::between(&base, &t);
+                let tracks = self.states[si].tracks_mut(id);
+                let easing = tracks.easing_at(frame).unwrap_or_default();
+                tracks.set_key(frame, off, easing);
+            }
+        }
+    }
+
+    pub fn add_key(&mut self, id: PartId, si: usize, frame: u32) {
+        let t = self.local(id, Some(&self.states[si]), frame as f32);
+        self.set_local(id, Some(si), frame, t);
+    }
+
+    /// Копия состояния: те же overrides и ключи, ссылки на эталон сохраняются.
+    pub fn duplicate_state(&mut self, si: usize) -> usize {
+        let mut s = self.states[si].clone();
+        s.name = format!("{} copy", s.name);
+        self.states.insert(si + 1, s);
+        si + 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rig() -> (Rig, PartId, PartId) {
+        let mut r = Rig::default();
+        let body = r.add_part("body", Some("body.png".into()), Vec2::new(10.0, 10.0), None);
+        let head = r.add_part("head", Some("head.png".into()), Vec2::new(5.0, 5.0), Some(body));
+        r.parts[head].base.pos = Vec2::new(10.0, 0.0);
+        (r, body, head)
+    }
+
+    #[test]
+    fn child_follows_parent() {
+        let (mut r, body, head) = rig();
+        let before = r.base_world(head).transform_point2(Vec2::ZERO);
+        r.parts[body].base.pos += Vec2::new(100.0, 0.0);
+        let after = r.base_world(head).transform_point2(Vec2::ZERO);
+        assert!((after - before - Vec2::new(100.0, 0.0)).length() < 1e-4);
+    }
+
+    #[test]
+    fn reparent_keeps_world() {
+        let (mut r, body, head) = rig();
+        r.parts[body].base.rot = 0.5;
+        let before = r.base_world(head);
+        assert!(r.reparent(head, None, None));
+        let after = r.base_world(head);
+        assert!((before.translation - after.translation).length() < 1e-3);
+    }
+
+    #[test]
+    fn no_cycles() {
+        let (mut r, body, head) = rig();
+        assert!(!r.reparent(body, Some(head), None));
+    }
+
+    #[test]
+    fn base_sprite_change_propagates_to_states() {
+        let (mut r, _body, head) = rig();
+        r.states.push(State::new("idle", 10));
+        r.states.push(State::new("attack", 10));
+        r.states[1].override_mut(head).sprite = Some("angry.png".into());
+        r.parts[head].sprite = Some("head_v2.png".into());
+        assert_eq!(r.sprite_of(head, Some(&r.states[0])), Some("head_v2.png"));
+        assert_eq!(r.sprite_of(head, Some(&r.states[1])), Some("angry.png"));
+    }
+
+    #[test]
+    fn keys_are_offsets_from_base() {
+        let (mut r, body, _head) = rig();
+        r.states.push(State::new("run", 10));
+        let mut t = r.parts[body].base;
+        t.pos.x += 5.0;
+        r.set_local(body, Some(0), 0, t);
+        // правка эталона сдвигает и анимацию
+        r.parts[body].base.pos.x += 100.0;
+        let got = r.local(body, Some(&r.states[0]), 0.0);
+        assert!((got.pos.x - (10.0 + 100.0 + 5.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn remove_cleans_states() {
+        let (mut r, body, head) = rig();
+        r.states.push(State::new("s", 5));
+        r.add_key(head, 0, 0);
+        r.remove_part(body);
+        assert!(r.parts.is_empty());
+        assert!(r.states[0].tracks.get(head).is_none());
+    }
+}

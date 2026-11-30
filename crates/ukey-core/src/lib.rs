@@ -1,0 +1,15 @@
+//! Ядро редактора перекладной анимации: модель, вычисление позы, история, проект, экспорт.
+//! Не зависит от UI.
+
+pub mod anim;
+pub mod export;
+pub mod history;
+pub mod project;
+pub mod rig;
+pub mod transform;
+
+pub use anim::{Easing, PartTracks, Track};
+pub use history::History;
+pub use project::Project;
+pub use rig::{DrawItem, Override, Part, PartId, Rig, State};
+pub use transform::{Offset, Transform};
