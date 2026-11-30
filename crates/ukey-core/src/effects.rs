@@ -91,9 +91,65 @@ pub fn mask_factor(masks: &[Mask], world: Vec2) -> f32 {
     masks.iter().fold(1.0, |a, m| a * m.factor(world))
 }
 
+/// Эффект в файле. Флаги `*_on` появились не сразу: если флага в файле нет,
+/// эффект считается включённым, когда его значение отличается от нейтрального.
+/// Если флаг записан — он главнее значения (выключенный эффект хранит своё значение).
+#[derive(Deserialize)]
+#[serde(default)]
+struct EffectFile {
+    alpha_on: Option<bool>,
+    brightness_on: Option<bool>,
+    tint_on: Option<bool>,
+    blur_on: Option<bool>,
+    alpha: f32,
+    brightness: f32,
+    tint: [u8; 3],
+    tint_amount: f32,
+    blur: f32,
+    gradient: GradientMask,
+    shadow: DropShadow,
+}
+
+impl Default for EffectFile {
+    fn default() -> Self {
+        let d = Effect::default();
+        Self {
+            alpha_on: None,
+            brightness_on: None,
+            tint_on: None,
+            blur_on: None,
+            alpha: d.alpha,
+            brightness: d.brightness,
+            tint: d.tint,
+            tint_amount: d.tint_amount,
+            blur: d.blur,
+            gradient: d.gradient,
+            shadow: d.shadow,
+        }
+    }
+}
+
+impl From<EffectFile> for Effect {
+    fn from(f: EffectFile) -> Self {
+        Effect {
+            alpha_on: f.alpha_on.unwrap_or((f.alpha - 1.0).abs() > 1e-4),
+            brightness_on: f.brightness_on.unwrap_or(f.brightness.abs() > 1e-4),
+            tint_on: f.tint_on.unwrap_or(f.tint_amount.abs() > 1e-4),
+            blur_on: f.blur_on.unwrap_or(f.blur > 1e-3),
+            alpha: f.alpha,
+            brightness: f.brightness,
+            tint: f.tint,
+            tint_amount: f.tint_amount,
+            blur: f.blur,
+            gradient: f.gradient,
+            shadow: f.shadow,
+        }
+    }
+}
+
 /// Эффект, заданный на части (в эталоне).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, from = "EffectFile")]
 pub struct Effect {
     /// Включённость эффектов (как галочки стилей слоя в Photoshop). Значения сохраняются и при выключении.
     pub alpha_on: bool,
@@ -149,21 +205,6 @@ impl Effect {
         (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && a.blur < 1e-3 && !self.gradient.on && !self.shadow.on
     }
 
-    /// Старые проекты без галочек: включаем то, что уже задано.
-    pub fn migrate_flags(&mut self) {
-        if !self.alpha_on && (self.alpha - 1.0).abs() > 1e-4 {
-            self.alpha_on = true;
-        }
-        if !self.brightness_on && self.brightness.abs() > 1e-4 {
-            self.brightness_on = true;
-        }
-        if !self.tint_on && self.tint_amount.abs() > 1e-4 {
-            self.tint_on = true;
-        }
-        if !self.blur_on && self.blur > 1e-3 {
-            self.blur_on = true;
-        }
-    }
 
     /// Активные значения плюс смещение ключей состояния.
     pub fn with(&self, off: &FxOffset) -> Effect {
@@ -315,5 +356,19 @@ mod tests {
         let red = Effect { tint: [255, 0, 0], tint_amount: 1.0, tint_on: true, ..Default::default() }.xform();
         let p = red.apply_premul([0.2, 0.3, 0.4, 0.5]);
         assert!((p[0] - 0.5).abs() < 1e-5 && p[1].abs() < 1e-5);
+    }
+
+    #[test]
+    fn disabled_effect_stays_disabled() {
+        // выключенное размытие со значением 9 — так сохраняет программа
+        let e: Effect = serde_json::from_str(r#"{"blur_on": false, "blur": 9.0, "tint_on": false, "tint_amount": 0.5}"#).unwrap();
+        assert!(!e.blur_on && !e.tint_on);
+        assert_eq!(e.blur, 9.0);
+        // старый файл без флагов: эффект с ненейтральным значением включается
+        let old: Effect = serde_json::from_str(r#"{"alpha": 0.5, "tint_amount": 0.0}"#).unwrap();
+        assert!(old.alpha_on && !old.tint_on && !old.blur_on);
+        // сохранение и чтение не меняют эффект
+        let back: Effect = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
+        assert_eq!(back, e);
     }
 }

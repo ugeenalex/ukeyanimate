@@ -82,7 +82,6 @@ impl Project {
         let order: Vec<_> = p.rig.walk_tree().into_iter().map(|(id, _)| id).collect();
         for (i, id) in order.into_iter().enumerate() {
             let part = &mut p.rig.parts[id];
-            part.effect.migrate_flags();
             if part.color.is_none() {
                 part.color = Some(crate::rig::LAYER_PALETTE[i % crate::rig::LAYER_PALETTE.len()]);
             }
