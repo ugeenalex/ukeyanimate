@@ -6,6 +6,7 @@ mod document;
 mod icons;
 mod jobs;
 mod panels;
+mod preview;
 mod settings;
 mod textures;
 mod theme;

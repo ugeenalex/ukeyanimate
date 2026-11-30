@@ -99,7 +99,7 @@ pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, 
         for y in lo.y as u32..hi.y as u32 {
             for x in lo.x as u32..hi.x as u32 {
                 let src = inv.transform_point2(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
-                let s = sample_premul(img, src.x, src.y);
+                let s = item.color.apply_premul(sample_premul(img, src.x, src.y));
                 if s[3] <= 0.0 {
                     continue;
                 }

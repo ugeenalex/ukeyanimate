@@ -15,6 +15,8 @@ pub struct Tex {
 pub struct TextureCache {
     loaded: HashMap<String, Tex>,
     failed: HashSet<String>,
+    /// Белые силуэты (rgb = 1, альфа исходника) — для аддитивного прохода эффектов.
+    silhouettes: HashMap<String, egui::TextureHandle>,
 }
 
 impl TextureCache {
@@ -45,17 +47,34 @@ impl TextureCache {
         self.get(ctx, dir, key).map(|t| t.size)
     }
 
+    /// Белый силуэт спрайта; создаётся по требованию, только для частей с тоном/осветлением.
+    pub fn silhouette(&mut self, ctx: &egui::Context, dir: Option<&Path>, key: &str) -> Option<egui::TextureId> {
+        if let Some(h) = self.silhouettes.get(key) {
+            return Some(h.id());
+        }
+        let img = image::open(resolve(dir, key)).ok()?.to_rgba8();
+        let size = [img.width() as usize, img.height() as usize];
+        let px: Vec<egui::Color32> = img.pixels().map(|p| egui::Color32::from_rgba_unmultiplied(255, 255, 255, p[3])).collect();
+        let color = egui::ColorImage { size, source_size: egui::vec2(size[0] as f32, size[1] as f32), pixels: px };
+        let h = ctx.load_texture(format!("sil:{key}"), color, egui::TextureOptions::LINEAR);
+        let id = h.id();
+        self.silhouettes.insert(key.to_owned(), h);
+        Some(id)
+    }
+
     /// Выгружает текстуры, на которые больше никто не ссылается.
     pub fn prune(&mut self, rig: &Rig) {
         let used = used_sprites(rig);
         self.loaded.retain(|k, _| used.contains(k.as_str()));
         self.failed.retain(|k| used.contains(k.as_str()));
+        self.silhouettes.retain(|k, _| used.contains(k.as_str()));
     }
 
     /// Полная перезагрузка (например, после правки PNG во внешнем редакторе).
     pub fn clear(&mut self) {
         self.loaded.clear();
         self.failed.clear();
+        self.silhouettes.clear();
     }
 }
 

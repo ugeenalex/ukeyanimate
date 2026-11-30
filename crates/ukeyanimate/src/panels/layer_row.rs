@@ -149,6 +149,16 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let galley = painter.layout(part.name.clone(), crate::theme::body(), name_color, f32::INFINITY);
     let name_w = galley.size().x;
     painter.with_clip_rect(name_rect).galley(Pos2::new(name_rect.left(), rect.center().y - galley.size().y * 0.5), galley, name_color);
+    // пометка «есть эффект» (во вьюпорте сложные эффекты показываются условно)
+    let has_fx = !part.effect.is_identity() || doc.current_state().and_then(|s| s.tracks.get(id)).is_some_and(|t| !t.fx.is_empty());
+    let mut name_w = name_w;
+    if has_fx {
+        let r = Rect::from_center_size(Pos2::new(name_rect.left() + name_w + 12.0, rect.center().y), egui::vec2(14.0, 14.0));
+        if r.right() < name_rect.right() {
+            egui::Image::new(icons::FX).tint(theme::ACCENT).paint_at(ui, r);
+            name_w += 20.0;
+        }
+    }
     if primary {
         // маркер основного выделения — цветной квадрат у имени, как в Animate
         let mx = (name_rect.left() + name_w + 10.0).min(name_rect.right() - 6.0);
@@ -267,6 +277,7 @@ pub fn apply(ui: &Ui, doc: &mut Document, acts: Vec<RowAction>) {
                 let p = &mut doc.project.rig.parts[id];
                 p.collapsed = !p.collapsed;
                 doc.dirty = true;
+                doc.edits += 1;
             }
         }
     }

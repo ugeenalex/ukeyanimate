@@ -69,6 +69,7 @@ pub fn ui(
             transform_rows(ui, doc, tex, &ctx, id, st);
             misc_rows(ui, doc, id);
         });
+        effects_section(ui, doc, id);
     }
     if n >= 1 {
         align_section(ui, doc, tex, &ctx, st);
@@ -300,6 +301,7 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
             }
         }
         doc.dirty = true;
+        doc.edits += 1;
     }
 }
 
@@ -350,6 +352,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
         doc.project.canvas = c;
         doc.project.export_canvas = export_canvas;
         doc.dirty = true;
+        doc.edits += 1;
     }
 }
 
@@ -417,4 +420,47 @@ fn flip(doc: &mut Document, horizontal: bool) {
         }
         doc.write_local(id, t);
     }
+}
+
+/// Цветовые эффекты части. В эталоне — значения части, в состоянии — ключи на текущем кадре.
+fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
+    widgets::section(ui, "sec-fx", "Эффекты", |ui| {
+        let before = doc.project.rig.effect_of(id, doc.current_state(), doc.frame as f32);
+        let mut e = before;
+        let mut changed = false;
+        let slider_w = (ui.available_width() - theme::LABEL_W - 16.0).max(80.0);
+
+        let mut pct = |ui: &mut egui::Ui, label: &str, v: &mut f32, lo: f32, hi: f32, doc: &mut Document| {
+            row(ui, label, |ui| {
+                let mut p = *v * 100.0;
+                ui.spacing_mut().slider_width = slider_w - 70.0;
+                let r = ui.add(egui::Slider::new(&mut p, lo..=hi).suffix(" %").fixed_decimals(0));
+                track(doc, &r);
+                if r.changed() {
+                    *v = p / 100.0;
+                    changed = true;
+                }
+            });
+        };
+        pct(ui, "Прозрачность", &mut e.alpha, 0.0, 100.0, doc);
+        pct(ui, "Яркость", &mut e.brightness, -100.0, 100.0, doc);
+        pct(ui, "Тон", &mut e.tint_amount, 0.0, 100.0, doc);
+        row(ui, "Цвет тона", |ui| {
+            let r = ui.color_edit_button_srgb(&mut e.tint);
+            if r.clicked() {
+                doc.checkpoint();
+            }
+            changed |= r.changed();
+            if ui.add_enabled(!e.is_identity(), egui::Button::new("Сброс")).on_hover_text("Без эффектов").clicked() {
+                doc.checkpoint();
+                e = ukey_core::Effect { tint: e.tint, ..Default::default() };
+                changed = true;
+            }
+        });
+        if changed {
+            doc.write_effect(id, e);
+        }
+        let note = if doc.state.is_some() { "В состоянии правка ставит ключ эффекта на текущий кадр" } else { "Действует во всех состояниях и на дочерние части" };
+        ui.label(egui::RichText::new(note).color(theme::TEXT_WEAK));
+    });
 }

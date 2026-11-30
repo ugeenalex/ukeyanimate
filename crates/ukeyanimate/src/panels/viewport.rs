@@ -175,7 +175,7 @@ impl Viewport {
                     return;
                 }
                 let items = rig.evaluate(state, f as f32);
-                draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, tint(rgb.0, rgb.1, rgb.2, alpha));
+                draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Some(tint(rgb.0, rgb.1, rgb.2, alpha)));
             };
             for k in (1..=onion.before as i64).rev() {
                 ghost(-k, (255, 90, 90), 0.4 / k as f32);
@@ -186,7 +186,7 @@ impl Viewport {
         }
 
         let items = rig.evaluate(state, doc.frame as f32);
-        draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Color32::WHITE);
+        draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, None);
 
         // остальные выделенные — тонкой рамкой, основная — с ручками
         for id in doc.selection.clone() {
@@ -257,6 +257,7 @@ impl Viewport {
                     self.settings.guides = true;
                     self.guide_drag = Some(guides::begin(&mut doc.project.guides, axis, index, to_world(p)));
                     doc.dirty = true;
+                    doc.edits += 1;
                 }
             }
         }
@@ -533,6 +534,7 @@ fn draw_gizmo(painter: &egui::Painter, f: &Frame, color: Color32, locked: bool) 
     painter.circle_filled(pivot, 1.5, ACCENT);
 }
 
+/// `color = None` — рисовать с эффектами частей; `Some(c)` — единым цветом (onion skin).
 fn draw_items(
     painter: &egui::Painter,
     ctx: &egui::Context,
@@ -540,19 +542,37 @@ fn draw_items(
     dir: Option<&std::path::Path>,
     items: &[DrawItem<'_>],
     view: Affine2,
-    color: Color32,
+    color: Option<Color32>,
 ) {
-    for it in items {
-        let Some(t) = tex.get(ctx, dir, it.sprite) else { continue };
-        let m = view * it.world;
-        let s = t.size;
-        let mut mesh = egui::Mesh::with_texture(t.handle.id());
-        let corners = [(Vec2::ZERO, (0.0, 0.0)), (Vec2::new(s.x, 0.0), (1.0, 0.0)), (s, (1.0, 1.0)), (Vec2::new(0.0, s.y), (0.0, 1.0))];
+    let quad = |handle: egui::TextureId, size: Vec2, m: Affine2, c: Color32| {
+        let mut mesh = egui::Mesh::with_texture(handle);
+        let corners = [(Vec2::ZERO, (0.0, 0.0)), (Vec2::new(size.x, 0.0), (1.0, 0.0)), (size, (1.0, 1.0)), (Vec2::new(0.0, size.y), (0.0, 1.0))];
         for (p, (u, v)) in corners {
-            mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(m.transform_point2(p)), uv: Pos2::new(u, v), color });
+            mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(m.transform_point2(p)), uv: Pos2::new(u, v), color: c });
         }
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
-        painter.add(Shape::mesh(mesh));
+        Shape::mesh(mesh)
+    };
+    let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    for it in items {
+        let Some(t) = tex.get(ctx, dir, it.sprite) else { continue };
+        let (id, size) = (t.handle.id(), t.size);
+        let m = view * it.world;
+        let fx = it.color;
+        // проход 1: умножение цвета и прозрачность (вершинный цвет премультиплицирован)
+        let c = color.unwrap_or_else(|| {
+            let a = fx.alpha;
+            Color32::from_rgba_premultiplied(to8(fx.mul[0] * a), to8(fx.mul[1] * a), to8(fx.mul[2] * a), to8(a))
+        });
+        painter.add(quad(id, size, m, c));
+        // проход 2: добавка цвета (тон, осветление) — белый силуэт с нулевой альфой = аддитивное смешение
+        if color.is_none() && fx.has_add() {
+            if let Some(sil) = tex.silhouette(ctx, dir, it.sprite) {
+                let a = fx.alpha;
+                let add = Color32::from_rgba_premultiplied(to8(fx.add[0] * a), to8(fx.add[1] * a), to8(fx.add[2] * a), 0);
+                painter.add(quad(sil, size, m, add));
+            }
+        }
     }
 }

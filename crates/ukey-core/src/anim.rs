@@ -1,6 +1,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::effects::FxOffset;
 use crate::transform::Offset;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +143,8 @@ pub struct KeyCopy {
     pub pos: Option<(Vec2, Easing)>,
     pub rot: Option<(f32, Easing)>,
     pub scale: Option<(Vec2, Easing)>,
+    #[serde(default)]
+    pub fx: Option<(FxOffset, Easing)>,
 }
 
 /// Все анимируемые каналы одной части в одном состоянии.
@@ -150,11 +153,14 @@ pub struct PartTracks {
     pub pos: Track<Vec2>,
     pub rot: Track<f32>,
     pub scale: Track<Vec2>,
+    /// Цветовые эффекты (смещение от эталона).
+    #[serde(default)]
+    pub fx: Track<FxOffset>,
 }
 
 impl PartTracks {
     pub fn is_empty(&self) -> bool {
-        self.pos.is_empty() && self.rot.is_empty() && self.scale.is_empty()
+        self.pos.is_empty() && self.rot.is_empty() && self.scale.is_empty() && self.fx.is_empty()
     }
 
     pub fn sample(&self, frame: f32) -> Offset {
@@ -172,26 +178,34 @@ impl PartTracks {
         self.pos.remove(frame);
         self.rot.remove(frame);
         self.scale.remove(frame);
+        self.fx.remove(frame);
     }
 
     pub fn move_key(&mut self, from: u32, to: u32) {
         self.pos.move_key(from, to);
         self.rot.move_key(from, to);
         self.scale.move_key(from, to);
+        self.fx.move_key(from, to);
     }
 
     pub fn set_easing(&mut self, frame: u32, easing: Easing) {
         self.pos.set_easing(frame, easing);
         self.rot.set_easing(frame, easing);
         self.scale.set_easing(frame, easing);
+        self.fx.set_easing(frame, easing);
     }
 
     pub fn easing_at(&self, frame: u32) -> Option<Easing> {
-        self.pos.get(frame).or(self.scale.get(frame)).map(|k| k.easing).or(self.rot.get(frame).map(|k| k.easing))
+        self.pos
+            .get(frame)
+            .or(self.scale.get(frame))
+            .map(|k| k.easing)
+            .or(self.rot.get(frame).map(|k| k.easing))
+            .or(self.fx.get(frame).map(|k| k.easing))
     }
 
     pub fn has_key(&self, frame: u32) -> bool {
-        self.pos.get(frame).is_some() || self.rot.get(frame).is_some() || self.scale.get(frame).is_some()
+        self.pos.get(frame).is_some() || self.rot.get(frame).is_some() || self.scale.get(frame).is_some() || self.fx.get(frame).is_some()
     }
 
     pub fn copy_key(&self, frame: u32) -> Option<KeyCopy> {
@@ -199,8 +213,9 @@ impl PartTracks {
             pos: self.pos.get(frame).map(|k| (k.value, k.easing)),
             rot: self.rot.get(frame).map(|k| (k.value, k.easing)),
             scale: self.scale.get(frame).map(|k| (k.value, k.easing)),
+            fx: self.fx.get(frame).map(|k| (k.value, k.easing)),
         };
-        (k.pos.is_some() || k.rot.is_some() || k.scale.is_some()).then_some(k)
+        (k.pos.is_some() || k.rot.is_some() || k.scale.is_some() || k.fx.is_some()).then_some(k)
     }
 
     /// Вставка заменяет ключ на кадре целиком.
@@ -215,6 +230,9 @@ impl PartTracks {
         if let Some((v, e)) = k.scale {
             self.scale.set(frame, v, e);
         }
+        if let Some((v, e)) = k.fx {
+            self.fx.set(frame, v, e);
+        }
     }
 
     /// Отсортированный список кадров, где есть хоть один ключ.
@@ -226,6 +244,7 @@ impl PartTracks {
             .map(|k| k.frame)
             .chain(self.rot.keys().iter().map(|k| k.frame))
             .chain(self.scale.keys().iter().map(|k| k.frame))
+            .chain(self.fx.keys().iter().map(|k| k.frame))
             .collect();
         v.sort_unstable();
         v.dedup();

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use slotmap::{new_key_type, SecondaryMap, SlotMap};
 
 use crate::anim::PartTracks;
+use crate::effects::{ColorXform, Effect, FxOffset};
 use crate::transform::{Offset, Transform};
 
 new_key_type! {
@@ -31,6 +32,9 @@ pub struct Part {
     /// Свёрнута в списке слоёв (дети скрыты в таймлайне).
     #[serde(default)]
     pub collapsed: bool,
+    /// Цветовой эффект части; действует и на потомков.
+    #[serde(default)]
+    pub effect: Effect,
 }
 
 /// Палитра цветов слоёв по умолчанию.
@@ -111,6 +115,8 @@ pub struct DrawItem<'a> {
     pub part: PartId,
     pub sprite: &'a str,
     pub world: Affine2,
+    /// Итоговый цветовой эффект с учётом родителей.
+    pub color: ColorXform,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -137,6 +143,7 @@ impl Rig {
             color: Some(LAYER_PALETTE[self.parts.len() % LAYER_PALETTE.len()]),
             locked: false,
             collapsed: false,
+            effect: Effect::default(),
         });
         self.siblings_mut(parent).push(id);
         id
@@ -329,23 +336,50 @@ impl Rig {
     /// Итоговый список отрисовки (от дальнего к ближнему). Общий для вьюпорта, onion skin и экспорта.
     pub fn evaluate<'a>(&'a self, state: Option<&'a State>, frame: f32) -> Vec<DrawItem<'a>> {
         let mut out: Vec<(i32, usize, DrawItem<'a>)> = Vec::with_capacity(self.parts.len());
-        let mut stack: Vec<(PartId, Affine2)> =
-            self.roots.iter().rev().map(|r| (*r, Affine2::IDENTITY)).collect();
-        while let Some((id, parent)) = stack.pop() {
+        let mut stack: Vec<(PartId, Affine2, ColorXform)> =
+            self.roots.iter().rev().map(|r| (*r, Affine2::IDENTITY, ColorXform::IDENTITY)).collect();
+        while let Some((id, parent, parent_color)) = stack.pop() {
             // Невидимая часть скрывает и потомков — как у слоёв в редакторах.
             if !self.visible_of(id, state) {
                 continue;
             }
             let part = &self.parts[id];
             let world = parent * self.local(id, state, frame).to_affine(part.pivot);
-            if let Some(sprite) = self.sprite_of(id, state) {
+            let color = ColorXform::then_parent(&self.effect_of(id, state, frame).xform(), &parent_color);
+            if let Some(sprite) = self.sprite_of(id, state).filter(|_| color.alpha > 0.0) {
                 let order = out.len();
-                out.push((self.z_of(id, state), order, DrawItem { part: id, sprite, world }));
+                out.push((self.z_of(id, state), order, DrawItem { part: id, sprite, world, color }));
             }
-            stack.extend(part.children.iter().rev().map(|c| (*c, world)));
+            stack.extend(part.children.iter().rev().map(|c| (*c, world, color)));
         }
         out.sort_by_key(|(z, order, _)| (*z, *order));
         out.into_iter().map(|(_, _, d)| d).collect()
+    }
+
+    /// Собственный эффект части с учётом ключей состояния (без родителей).
+    pub fn effect_of(&self, id: PartId, state: Option<&State>, frame: f32) -> Effect {
+        let base = self.parts[id].effect;
+        match state.and_then(|s| s.tracks.get(id)).filter(|t| !t.fx.is_empty()) {
+            Some(t) => base.with(&t.fx.sample(frame)),
+            None => base,
+        }
+    }
+
+    /// В эталоне меняет эффект части, в состоянии — ставит ключ эффекта на `frame`.
+    pub fn set_effect(&mut self, id: PartId, state: Option<usize>, frame: u32, e: Effect) {
+        match state {
+            None => self.parts[id].effect = e,
+            Some(si) => {
+                // цвет тона не анимируется — он общий для всех состояний
+                self.parts[id].effect.tint = e.tint;
+                let off = FxOffset::between(&self.parts[id].effect, &e);
+                let st = &mut self.states[si];
+                st.length = st.length.max(frame + 1);
+                let tracks = st.tracks_mut(id);
+                let easing = tracks.easing_at(frame).unwrap_or_default();
+                tracks.fx.set(frame, off, easing);
+            }
+        }
     }
 
     // ---------- редактирование позы ----------
@@ -426,6 +460,23 @@ mod tests {
         assert_eq!(r.walk_visible().len(), 2);
         // нельзя положить предка рядом с его потомком внутри самого себя
         assert!(!r.place_near(body, arm, true));
+    }
+
+    #[test]
+    fn effects_compose_and_animate() {
+        let (mut r, body, head) = rig();
+        r.parts[body].effect.alpha = 0.5;
+        r.parts[head].effect.alpha = 0.5;
+        let items = r.evaluate(None, 0.0);
+        let h = items.iter().find(|i| i.part == head).unwrap();
+        assert!((h.color.alpha - 0.25).abs() < 1e-5);
+
+        r.states.push(State::new("hit", 4));
+        let mut e = r.parts[head].effect;
+        e.tint_amount = 1.0;
+        r.set_effect(head, Some(0), 2, e);
+        assert!((r.effect_of(head, Some(&r.states[0]), 2.0).tint_amount - 1.0).abs() < 1e-5);
+        assert!(r.effect_of(head, None, 0.0).tint_amount.abs() < 1e-5);
     }
 
     #[test]

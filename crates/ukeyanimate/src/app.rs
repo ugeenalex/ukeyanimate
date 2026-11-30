@@ -5,6 +5,7 @@ use egui::{Key, KeyboardShortcut, Modifiers};
 use crate::document::Document;
 use crate::jobs::{After, JobResult, Jobs};
 use crate::panels::states;
+use crate::preview::Preview;
 use crate::panels::inspector::{self, InspectorAction, InspectorState};
 use crate::icons;
 use crate::settings::{Settings, UI_SCALES};
@@ -43,6 +44,7 @@ pub struct App {
     onion: Onion,
     inspector: InspectorState,
     settings: Settings,
+    preview: Preview,
     jobs: Jobs,
     trim_padding: u32,
     /// Открытое окно экспорта.
@@ -69,6 +71,7 @@ impl App {
             onion: Onion::default(),
             inspector: InspectorState::default(),
             settings,
+            preview: Preview::default(),
             jobs: Jobs::new(cc.egui_ctx.clone()),
             trim_padding: 2,
             export_dialog: None,
@@ -371,6 +374,9 @@ impl App {
         if pressed(Key::O) {
             self.onion.enabled = !self.onion.enabled;
         }
+        if pressed(Key::P) {
+            self.preview.open = !self.preview.open;
+        }
         if pressed(Key::Escape) {
             self.doc.select_only(None);
             self.doc.key_selection.clear();
@@ -447,6 +453,7 @@ impl App {
                     self.viewport.reset_camera();
                 }
                 ui.checkbox(&mut self.onion.enabled, "Onion skin   O");
+                ui.checkbox(&mut self.preview.open, "Предпросмотр   P");
                 ui.separator();
                 ui.menu_button("Масштаб интерфейса", |ui| {
                     let cur = ui.ctx().zoom_factor();
@@ -468,6 +475,7 @@ impl App {
                 if ui.button("Удалить все направляющие").clicked() {
                     self.doc.project.guides = Default::default();
                     self.doc.dirty = true;
+                    self.doc.edits += 1;
                 }
             });
 
@@ -567,7 +575,7 @@ impl eframe::App for App {
         let bottom = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
         egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(300.0).min_size(140.0).show(ui, |ui| {
             ui.add_space(4.0);
-            t_action = self.timeline.ui(ui, &mut self.doc, &mut self.onion);
+            t_action = self.timeline.ui(ui, &mut self.doc, &mut self.onion, &mut self.preview.open);
         });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -581,6 +589,7 @@ impl eframe::App for App {
             self.jobs.pick_replace(self.doc.dir(), id, self.doc.state);
         }
 
+        self.preview.ui(&ctx, &self.doc);
         self.confirm_dialog(&ctx);
         self.export_window(&ctx);
         if self.allow_close {

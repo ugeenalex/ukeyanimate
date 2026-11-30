@@ -21,6 +21,8 @@ pub struct Document {
     pub history: History,
     /// Растёт при любом изменении модели; по нему UI решает, когда чистить кэши.
     pub revision: u64,
+    /// Растёт при каждой правке, включая промежуточные значения при перетаскивании (для предпросмотра).
+    pub edits: u64,
 
     /// Основная (активная) часть: её показывает инспектор и рамка трансформации.
     pub selected: Option<PartId>,
@@ -49,6 +51,7 @@ impl Default for Document {
             dirty: false,
             history: History::default(),
             revision: 0,
+            edits: 0,
             selected: None,
             selection: Vec::new(),
             anchor: None,
@@ -100,6 +103,7 @@ impl Document {
     pub fn checkpoint(&mut self) {
         self.history.checkpoint(&self.project.rig);
         self.dirty = true;
+        self.edits += 1;
         self.revision += 1;
     }
 
@@ -117,6 +121,7 @@ impl Document {
 
     fn after_history(&mut self) {
         self.dirty = true;
+        self.edits += 1;
         self.revision += 1;
         let rig = &self.project.rig;
         self.selection.retain(|id| rig.parts.contains_key(*id));
@@ -390,6 +395,7 @@ impl Document {
         if changed {
             self.history.checkpoint(&snapshot);
             self.dirty = true;
+            self.edits += 1;
             self.revision += 1;
         }
     }
@@ -408,6 +414,7 @@ impl Document {
         if changed {
             self.history.checkpoint(&snapshot);
             self.dirty = true;
+            self.edits += 1;
             self.revision += 1;
         }
     }
@@ -422,11 +429,13 @@ impl Document {
         let (state, frame) = (self.state, self.frame);
         self.project.rig.set_local(id, state, frame, t);
         self.dirty = true;
+        self.edits += 1;
     }
 
     /// Видимость без checkpoint: в эталоне — свойство части, в состоянии — переопределение.
     pub fn write_visible(&mut self, id: PartId, visible: bool) {
         self.dirty = true;
+        self.edits += 1;
         match self.state {
             None => self.project.rig.parts[id].visible = visible,
             Some(si) => {
@@ -454,6 +463,14 @@ impl Document {
         }
     }
 
+    /// Эффект части: в эталоне — значение, в состоянии — ключ. Без checkpoint.
+    pub fn write_effect(&mut self, id: PartId, e: ukey_core::Effect) {
+        let (state, frame) = (self.state, self.frame);
+        self.project.rig.set_effect(id, state, frame, e);
+        self.dirty = true;
+        self.edits += 1;
+    }
+
     /// Смена точки вращения без визуального сдвига части.
     pub fn set_pivot(&mut self, id: PartId, pivot: Vec2) {
         let part = &mut self.project.rig.parts[id];
@@ -462,6 +479,7 @@ impl Document {
         part.base.pos += rs.transform_vector2(pivot - part.pivot);
         part.pivot = pivot;
         self.dirty = true;
+        self.edits += 1;
     }
 
     // ---------- состояния ----------
@@ -530,6 +548,7 @@ impl Document {
         if self.project.export_dir.as_deref() != Some(key.as_str()) {
             self.project.export_dir = Some(key);
             self.dirty = true;
+            self.edits += 1;
         }
     }
 }

@@ -87,12 +87,12 @@ impl Geo {
 }
 
 impl Timeline {
-    pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) -> Option<TimelineAction> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool) -> Option<TimelineAction> {
         // содержимое всегда занимает всю панель: иначе изменяемая панель
         // подстраивается под содержимое и «уезжает» при каждой перерисовке
         let rest = (ui.max_rect().bottom() - ui.cursor().top()).max(0.0);
         ui.set_min_height(rest);
-        self.toolbar(ui, doc, onion);
+        self.toolbar(ui, doc, onion, preview);
         ui.add_space(2.0);
         // дальше блоки стыкуются без промежутков — высоты считаются точно до низа панели
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -264,7 +264,7 @@ impl Timeline {
         ui.add(egui::Slider::new(&mut self.frame_w, MIN_FRAME_W..=MAX_FRAME_W).show_value(false));
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) {
+    fn toolbar(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool) {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             let has_state = doc.state.is_some();
@@ -296,6 +296,7 @@ impl Timeline {
 
             ui.separator();
             icons::toggle(ui, &mut onion.enabled, icons::ONION, "Onion skin (O). Скобки на линейке задают диапазон");
+            icons::toggle(ui, preview, icons::PREVIEW, "Предпросмотр (P): кадр так, как он будет в экспорте");
             let can_key = doc.state.is_some() && !doc.selection.is_empty();
             if icons::enabled_button(ui, can_key, icons::KEY, "Ключ на выделенные слои (K)").clicked() {
                 add_key(doc);
@@ -626,6 +627,7 @@ impl Timeline {
                 Drag::End => {
                     doc.project.rig.states[si].length = g.edge_at(p.x).clamp(1, MAX_FRAME);
                     doc.dirty = true;
+                    doc.edits += 1;
                 }
                 Drag::OnionBefore => onion.before = doc.frame.saturating_sub(g.edge_at(p.x)).min(30),
                 Drag::OnionAfter => onion.after = g.edge_at(p.x).saturating_sub(doc.frame + 1).min(30),
