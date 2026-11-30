@@ -1,19 +1,12 @@
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
-use ukey_core::PartId;
 
-use super::layer_row::{self, RowAction, RowOptions};
 use crate::document::Document;
 use crate::icons;
 use crate::theme;
 use crate::widgets;
 
-/// Действия, требующие файловых диалогов, выполняет App.
-pub enum HierarchyAction {
-    ImportSprites,
-}
-
-pub fn ui(ui: &mut Ui, doc: &mut Document) -> Option<HierarchyAction> {
-    let mut action = None;
+/// Левая колонка: список состояний. Дерево частей живёт в слоях таймлайна.
+pub fn ui(ui: &mut Ui, doc: &mut Document) {
 
     // кнопки в заголовках собираются в флаги и выполняются после отрисовки секций
     let (mut add_state, mut dup_state, mut del_state) = (false, false, false);
@@ -39,55 +32,6 @@ pub fn ui(ui: &mut Ui, doc: &mut Document) -> Option<HierarchyAction> {
         doc.delete_state();
     }
 
-    let (mut del, mut group, mut import) = (false, false, false);
-    let has_sel = !doc.selection.is_empty();
-    let mut acts: Vec<RowAction> = Vec::new();
-    widgets::section_tools(
-        ui,
-        "sec-hierarchy",
-        "Иерархия",
-        |ui| {
-            del = icons::enabled_button(ui, has_sel, icons::TRASH, "Удалить с потомками (Del)").clicked();
-            group = icons::button(ui, icons::FOLDER, "Новая группа").clicked();
-            import = icons::button(ui, icons::IMAGE, "Импорт PNG как дочерних частей выбранной").clicked();
-        },
-        |ui| hierarchy(ui, doc, &mut acts),
-    );
-    layer_row::apply(ui, doc, acts);
-    if del {
-        doc.delete_selected();
-    }
-    if group {
-        doc.add_group();
-    }
-    if import {
-        action = Some(HierarchyAction::ImportSprites);
-    }
-    action
-}
-
-fn hierarchy(ui: &mut Ui, doc: &Document, acts: &mut Vec<RowAction>) {
-    let opts = RowOptions { indent: true, lock: false, reparent: true };
-    let rows = doc.project.rig.walk_tree();
-    layer_row::header(ui, doc, "Части", opts, acts);
-
-    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for (id, depth) in &rows {
-            layer_row::row(ui, doc, *id, *depth, theme::LAYER_H, opts, acts);
-        }
-        ui.spacing_mut().item_spacing.y = 6.0;
-        // свободная зона внизу — отвязать от родителя
-        ui.add_space(4.0);
-        let (_, zone) = ui.dnd_drop_zone::<PartId, ()>(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 6)), |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new("перетащите сюда — в корень").color(theme::TEXT_WEAK));
-        });
-        if let Some(src) = zone {
-            acts.push(RowAction::Drop(*src, None));
-        }
-        ui.label(egui::RichText::new("Shift — диапазон, Ctrl — добавить. Перетащите часть на другую, чтобы привязать").color(theme::TEXT_WEAK));
-    });
 }
 
 fn states(ui: &mut Ui, doc: &mut Document) {

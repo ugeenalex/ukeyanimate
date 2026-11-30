@@ -28,6 +28,9 @@ pub struct Part {
     /// Закреплённый слой нельзя выбрать и двигать во вьюпорте.
     #[serde(default)]
     pub locked: bool,
+    /// Свёрнута в списке слоёв (дети скрыты в таймлайне).
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 /// Палитра цветов слоёв по умолчанию.
@@ -133,6 +136,7 @@ impl Rig {
             visible: true,
             color: Some(LAYER_PALETTE[self.parts.len() % LAYER_PALETTE.len()]),
             locked: false,
+            collapsed: false,
         });
         self.siblings_mut(parent).push(id);
         id
@@ -214,6 +218,35 @@ impl Rig {
             let j = (i as i32 + delta).clamp(0, sib.len() as i32 - 1) as usize;
             sib.swap(i, j);
         }
+    }
+
+    /// Переносит `id` к соседям `target` — перед ним или после — с сохранением мировой позиции.
+    pub fn place_near(&mut self, id: PartId, target: PartId, after: bool) -> bool {
+        if id == target || !self.parts.contains_key(target) {
+            return false;
+        }
+        let parent = self.parts[target].parent;
+        if self.parts[id].parent != parent && !self.reparent(id, parent, None) {
+            return false;
+        }
+        let sib = self.siblings_mut(parent);
+        sib.retain(|c| *c != id);
+        let i = sib.iter().position(|c| *c == target).map_or(sib.len(), |i| if after { i + 1 } else { i });
+        sib.insert(i, id);
+        true
+    }
+
+    /// Обход дерева без потомков свёрнутых частей: (id, глубина).
+    pub fn walk_visible(&self) -> Vec<(PartId, usize)> {
+        let mut out = Vec::with_capacity(self.parts.len());
+        let mut stack: Vec<(PartId, usize)> = self.roots.iter().rev().map(|r| (*r, 0)).collect();
+        while let Some((id, depth)) = stack.pop() {
+            out.push((id, depth));
+            if let Some(p) = self.parts.get(id).filter(|p| !p.collapsed) {
+                stack.extend(p.children.iter().rev().map(|c| (*c, depth + 1)));
+            }
+        }
+        out
     }
 
     /// Цвет слоя с учётом палитры по умолчанию.
@@ -378,6 +411,21 @@ mod tests {
         assert!(r.reparent(head, None, None));
         let after = r.base_world(head);
         assert!((before.translation - after.translation).length() < 1e-3);
+    }
+
+    #[test]
+    fn place_near_reorders_and_reparents() {
+        let (mut r, body, head) = rig();
+        let arm = r.add_part("arm", None, Vec2::ZERO, Some(body));
+        assert!(r.place_near(arm, head, false));
+        assert_eq!(r.parts[body].children, vec![arm, head]);
+        // перенос к корню рядом с телом
+        assert!(r.place_near(head, body, true));
+        assert_eq!(r.roots, vec![body, head]);
+        r.parts[body].collapsed = true;
+        assert_eq!(r.walk_visible().len(), 2);
+        // нельзя положить предка рядом с его потомком внутри самого себя
+        assert!(!r.place_near(body, arm, true));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::document::Document;
 use crate::jobs::{After, JobResult, Jobs};
-use crate::panels::hierarchy::{self, HierarchyAction};
+use crate::panels::states;
 use crate::panels::inspector::{self, InspectorAction, InspectorState};
 use crate::icons;
 use crate::settings::{Settings, UI_SCALES};
@@ -542,10 +542,9 @@ impl eframe::App for App {
 
         let side = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 8 });
 
-        let mut h_action = None;
         egui::Panel::left("hierarchy").frame(side).resizable(true).default_size(SIDE_W + 20.0).min_size(220.0).show(ui, |ui| {
             widgets::panel_header(ui, "Сцена");
-            h_action = hierarchy::ui(ui, &mut self.doc);
+            states::ui(ui, &mut self.doc);
         });
 
         let mut i_action = None;
@@ -576,9 +575,6 @@ impl eframe::App for App {
         });
 
         if let Some(TimelineAction::ImportSprites) = t_action {
-            self.jobs.pick_import(self.doc.dir());
-        }
-        if let Some(HierarchyAction::ImportSprites) = h_action {
             self.jobs.pick_import(self.doc.dir());
         }
         if let Some(InspectorAction::ReplaceSprite(id)) = i_action {

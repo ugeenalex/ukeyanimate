@@ -1,5 +1,5 @@
 //! Строка слоя в духе Animate: цветная полоска, иконка, имя, кнопки справа.
-//! Общая для иерархии и таймлайна.
+//! Используется в таймлайне: дерево частей с отступами, сворачиванием и перетаскиванием.
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
 use ukey_core::PartId;
@@ -15,8 +15,31 @@ pub enum RowAction {
     Visible(PartId, bool),
     Lock(PartId, bool),
     Color(PartId, [u8; 3]),
+    /// Привязать к части (`Some`) или вынести в корень (`None`).
     Drop(PartId, Option<PartId>),
+    /// Поставить рядом с частью: перед ней (`false`) или после (`true`).
+    DropNear(PartId, PartId, bool),
     Reorder(PartId, i32),
+    Toggle(PartId),
+}
+
+/// Куда упадёт перетаскиваемая строка относительно строки под курсором.
+#[derive(Clone, Copy, PartialEq)]
+enum DropZone {
+    Before,
+    Inside,
+    After,
+}
+
+fn drop_zone(rect: Rect, y: f32) -> DropZone {
+    let t = (y - rect.top()) / rect.height();
+    if t < 0.28 {
+        DropZone::Before
+    } else if t > 0.72 {
+        DropZone::After
+    } else {
+        DropZone::Inside
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -25,7 +48,7 @@ pub struct RowOptions {
     pub indent: bool,
     /// Кнопка замка (только таймлайн).
     pub lock: bool,
-    /// Перетаскивание для перепривязки (только иерархия).
+    /// Перетаскивание: привязка и перестановка.
     pub reparent: bool,
 }
 
@@ -81,7 +104,9 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), sense);
     let painter = ui.painter_at(rect);
 
+    let pointer_y = ui.ctx().pointer_interact_pos().map(|p| p.y);
     let drop_hover = o.reparent && resp.dnd_hover_payload::<PartId>().is_some_and(|src| *src != id);
+    let zone = pointer_y.map(|y| drop_zone(rect, y)).unwrap_or(DropZone::Inside);
     let bg = if selected {
         theme::SELECTION
     } else if resp.hovered() {
@@ -92,12 +117,30 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     painter.rect_filled(rect, 0.0, bg);
     painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::BG));
     if drop_hover {
-        painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+        // подсказка, куда встанет строка: линия сверху/снизу или рамка «внутрь»
+        let s = Stroke::new(2.0, theme::ACCENT);
+        let x0 = rect.left() + 12.0 + if o.indent { depth as f32 * 16.0 } else { 0.0 };
+        match zone {
+            DropZone::Before => painter.line_segment([Pos2::new(x0, rect.top() + 1.0), Pos2::new(rect.right(), rect.top() + 1.0)], s),
+            DropZone::After => painter.line_segment([Pos2::new(x0, rect.bottom() - 1.0), Pos2::new(rect.right(), rect.bottom() - 1.0)], s),
+            DropZone::Inside => painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside),
+        };
     }
     painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())), 0.0, color);
 
-    // иконка типа и имя
-    let x0 = rect.left() + 12.0 + if o.indent { depth as f32 * 16.0 } else { 0.0 };
+    // стрелка свёртки (только у частей с детьми), иконка типа и имя
+    let x_arrow = rect.left() + 8.0 + if o.indent { depth as f32 * 16.0 } else { 0.0 };
+    if !part.children.is_empty() {
+        let ar = Rect::from_min_size(Pos2::new(x_arrow, rect.top()), egui::vec2(18.0, rect.height()));
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(ar).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        let src = if part.collapsed { icons::CHEVRON_RIGHT } else { icons::CHEVRON_DOWN };
+        let img = egui::Image::new(src).fit_to_exact_size(egui::vec2(14.0, 14.0)).tint(theme::TEXT_WEAK);
+        let hint = if part.collapsed { "Развернуть" } else { "Свернуть" };
+        if c.add(egui::Button::image(img).frame(false)).on_hover_text(hint).clicked() {
+            acts.push(RowAction::Toggle(id));
+        }
+    }
+    let x0 = x_arrow + 18.0;
     let icon = if part.sprite.is_some() { icons::IMAGE } else { icons::FOLDER };
     let icon_rect = Rect::from_center_size(Pos2::new(x0 + 8.0, rect.center().y), egui::vec2(16.0, 16.0));
     egui::Image::new(icon).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
@@ -154,7 +197,11 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
         }
         if let Some(src) = resp.dnd_release_payload::<PartId>() {
             if *src != id {
-                acts.push(RowAction::Drop(*src, Some(id)));
+                acts.push(match zone {
+                    DropZone::Inside => RowAction::Drop(*src, Some(id)),
+                    DropZone::Before => RowAction::DropNear(*src, id, false),
+                    DropZone::After => RowAction::DropNear(*src, id, true),
+                });
             }
         }
         resp.context_menu(|ui| {
@@ -207,9 +254,19 @@ pub fn apply(ui: &Ui, doc: &mut Document, acts: Vec<RowAction>) {
                 let ids = if doc.is_selected(id) { doc.selected_roots() } else { vec![id] };
                 doc.reparent_many(&ids, parent);
             }
+            RowAction::DropNear(id, target, after) => {
+                let ids = if doc.is_selected(id) { doc.selected_roots() } else { vec![id] };
+                doc.place_many(&ids, target, after);
+            }
             RowAction::Reorder(id, d) => {
                 cp(doc);
                 doc.project.rig.move_sibling(id, d);
+            }
+            RowAction::Toggle(id) => {
+                // свёртка — вид, а не правка: без шага истории
+                let p = &mut doc.project.rig.parts[id];
+                p.collapsed = !p.collapsed;
+                doc.dirty = true;
             }
         }
     }

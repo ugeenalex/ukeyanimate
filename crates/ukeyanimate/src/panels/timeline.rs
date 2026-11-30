@@ -97,19 +97,18 @@ impl Timeline {
         // дальше блоки стыкуются без промежутков — высоты считаются точно до низа панели
         ui.spacing_mut().item_spacing.y = 0.0;
 
-        let Some(si) = doc.state else {
-            ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("Эталон — базовая поза персонажа. Выберите или создайте состояние, чтобы анимировать.").color(theme::TEXT_WEAK));
-            });
-            return None;
-        };
+        // в эталоне слои доступны (дерево, привязка, видимость), а сетка кадров — нет
+        let si = doc.state;
 
-        let rows = doc.project.rig.walk_tree();
-        let st = &doc.project.rig.states[si];
-        let used = st.length.max(st.last_key_frame().map_or(0, |f| f + 1)).max(doc.frame + 1);
+        // дерево частей; потомки свёрнутых скрыты
+        let rows = doc.project.rig.walk_visible();
+        let used = si.map_or(1, |si| {
+            let st = &doc.project.rig.states[si];
+            st.length.max(st.last_key_frame().map_or(0, |f| f + 1)).max(doc.frame + 1)
+        });
 
         // шапка: «Слои» слева, линейка справа
-        let opts = RowOptions { indent: false, lock: true, reparent: false };
+        let opts = RowOptions { indent: true, lock: true, reparent: true };
         let mut acts: Vec<RowAction> = Vec::new();
         let (top, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), RULER_H), Sense::hover());
         let header_rect = Rect::from_min_size(top.min, Vec2::new(NAME_W, RULER_H));
@@ -129,7 +128,12 @@ impl Timeline {
         let geo = Geo { left: ruler.left(), fw: self.frame_w, scroll: self.scroll_x };
 
         let ruler_resp = ui.interact(ruler, ui.scope_id().with("tl-ruler"), Sense::click_and_drag());
-        self.draw_ruler(ui, ruler, geo, doc, onion);
+        if si.is_some() {
+            self.draw_ruler(ui, ruler, geo, doc, onion);
+        } else {
+            ui.painter().rect_filled(ruler, 0.0, theme::PANEL);
+            ui.painter().line_segment([ruler.left_bottom(), ruler.right_bottom()], Stroke::new(1.0, theme::SEPARATOR));
+        }
 
         // тело: слои + сетка до низа панели, под ним — прибитая полоса с кнопками и прокруткой
         let body_h = (ui.max_rect().bottom() - ui.cursor().top() - FOOTER_H).max(theme::LAYER_H);
@@ -151,13 +155,40 @@ impl Timeline {
                 {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(names));
                     child.spacing_mut().item_spacing.y = 0.0;
-                    for (id, _) in &rows {
-                        layer_row::row(&mut child, doc, *id, 0, theme::LAYER_H, opts, &mut acts);
+                    for (id, depth) in &rows {
+                        layer_row::row(&mut child, doc, *id, *depth, theme::LAYER_H, opts, &mut acts);
+                    }
+                }
+                // пустое место под слоями — бросить сюда, чтобы вынести часть в корень
+                let free = Rect::from_min_max(Pos2::new(names.left(), names.top() + rows_h), names.max);
+                if free.height() > 4.0 {
+                    let r = ui.interact(free, ui.scope_id().with("tl-root-drop"), Sense::hover());
+                    if r.dnd_hover_payload::<PartId>().is_some() {
+                        ui.painter().rect_stroke(free.shrink(2.0), 3.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
+                        ui.painter().text(free.center_top() + Vec2::new(0.0, 14.0), egui::Align2::CENTER_CENTER, "в корень", theme::body(), theme::TEXT_WEAK);
+                    }
+                    if let Some(src) = r.dnd_release_payload::<PartId>() {
+                        acts.push(RowAction::Drop(*src, None));
                     }
                 }
                 let resp = ui.interact(grid, ui.scope_id().with("tl-grid"), Sense::click_and_drag());
                 // рисуем внутри области прокрутки — она обрезает строки, не влезшие по высоте
-                let hovered = self.draw_grid(ui, grid, &resp, geo, doc, si, &rows);
+                let hovered = match si {
+                    Some(si) => self.draw_grid(ui, grid, &resp, geo, doc, si, &rows),
+                    None => {
+                        let p = ui.painter_at(grid);
+                        p.rect_filled(grid, 0.0, GRID_BG);
+                        let view = ui.clip_rect().intersect(grid);
+                        p.text(
+                            view.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Эталон — базовая поза. Выберите состояние, чтобы анимировать",
+                            theme::body(),
+                            theme::TEXT_WEAK,
+                        );
+                        None
+                    }
+                };
                 grid_info = Some((grid, resp, hovered));
             });
         let (grid, grid_resp, hovered_key) = grid_info?;
@@ -174,11 +205,19 @@ impl Timeline {
         self.scrollbar(ui, track, visible as f32 * self.frame_w, grid_w, max_scroll);
         self.zoom_controls(ui, zoom);
 
-        let visible_grid = grid.intersect(body_view);
-        self.draw_playhead_line(ui, visible_grid.union(ruler), geo, doc, ruler);
-
-        self.wheel(ui, ruler.union(visible_grid), &ruler_resp, &grid_resp, max_scroll);
-        self.interact(ui, geo, ruler, &ruler_resp, grid, &grid_resp, doc, si, &rows, hovered_key, onion);
+        if let Some(si) = si {
+            let visible_grid = grid.intersect(body_view);
+            self.draw_playhead_line(ui, visible_grid.union(ruler), geo, doc, ruler);
+            self.wheel(ui, ruler.union(visible_grid), &ruler_resp, &grid_resp, max_scroll);
+            self.interact(ui, geo, ruler, &ruler_resp, grid, &grid_resp, doc, si, &rows, hovered_key, onion);
+        } else if grid_resp.clicked() {
+            // в эталоне клик по строке сетки выбирает часть
+            let i = grid_resp.interact_pointer_pos().map(|p| ((p.y - grid.top()) / theme::LAYER_H).floor() as i64);
+            match i.and_then(|i| usize::try_from(i).ok()).and_then(|i| rows.get(i)) {
+                Some((id, _)) => doc.select_only(Some(*id)),
+                None => doc.select_only(None),
+            }
+        }
         layer_row::apply(ui, doc, acts);
         action
     }
@@ -378,6 +417,23 @@ impl Timeline {
                 painter.rect_filled(rr, 0.0, theme::SELECTION.gamma_multiply(0.45));
             }
             painter.line_segment([rr.left_bottom(), rr.right_bottom()], Stroke::new(1.0, theme::BG));
+
+            // у свёрнутой части — метки ключей скрытых потомков
+            let part = &doc.project.rig.parts[*id];
+            if part.collapsed && !part.children.is_empty() {
+                let mut hidden: Vec<u32> = st
+                    .tracks
+                    .iter()
+                    .filter(|(p, _)| *p != *id && doc.project.rig.is_ancestor(*id, *p))
+                    .flat_map(|(_, t)| t.key_frames())
+                    .collect();
+                hidden.sort_unstable();
+                hidden.dedup();
+                for f in hidden {
+                    let cx = g.x(f as i64) + g.fw * 0.5;
+                    painter.rect_filled(Rect::from_center_size(Pos2::new(cx, y + theme::LAYER_H - 7.0), Vec2::new((g.fw - 4.0).max(3.0), 3.0)), 1.0, Color32::from_gray(110));
+                }
+            }
 
             let Some(tracks) = st.tracks.get(*id) else { continue };
             let frames = tracks.key_frames();

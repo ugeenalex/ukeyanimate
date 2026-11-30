@@ -77,7 +77,15 @@ impl Default for Project {
 impl Project {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("не удалось прочитать {}", path.display()))?;
-        let p: Project = serde_json::from_str(&text).context("повреждённый файл проекта")?;
+        let mut p: Project = serde_json::from_str(&text).context("повреждённый файл проекта")?;
+        // старые проекты без цвета слоя: закрепляем цвет из палитры, иначе он менялся бы при перестановке
+        let order: Vec<_> = p.rig.walk_tree().into_iter().map(|(id, _)| id).collect();
+        for (i, id) in order.into_iter().enumerate() {
+            let part = &mut p.rig.parts[id];
+            if part.color.is_none() {
+                part.color = Some(crate::rig::LAYER_PALETTE[i % crate::rig::LAYER_PALETTE.len()]);
+            }
+        }
         if p.version > FORMAT_VERSION {
             bail!("проект создан более новой версией программы (формат {})", p.version);
         }

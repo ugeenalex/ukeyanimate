@@ -374,6 +374,26 @@ impl Document {
         }
     }
 
+    /// Перенос нескольких частей к соседям `target` одним шагом истории, порядок сохраняется.
+    pub fn place_many(&mut self, ids: &[PartId], target: PartId, after: bool) {
+        let snapshot = self.project.rig.clone();
+        let mut anchor = target;
+        let mut changed = false;
+        for &id in ids.iter().filter(|id| **id != target) {
+            if self.project.rig.place_near(id, anchor, after) {
+                changed = true;
+                if after {
+                    anchor = id;
+                }
+            }
+        }
+        if changed {
+            self.history.checkpoint(&snapshot);
+            self.dirty = true;
+            self.revision += 1;
+        }
+    }
+
     /// Перепривязка нескольких частей одним шагом истории.
     pub fn reparent_many(&mut self, ids: &[PartId], parent: Option<PartId>) {
         // снапшот до попытки: reparent может отказать (цикл), тогда история не засоряется
