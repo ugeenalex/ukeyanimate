@@ -92,6 +92,10 @@ crates/ukeyanimate   редактор на egui: вьюпорт, таймлай�
 packaging/           Flatpak-манифест, .desktop, metainfo, иконка, MIME
 ```
 
+## Формат проекта
+
+Спецификация файла `.ukey` и вычисления позы: [docs/UKEY_FORMAT.md](docs/UKEY_FORMAT.md).
+
 ## Формат экспорта
 
 **Лист спрайтов (Sprite Sheet):** `<state>.png` — сетка кадров `columns × rows`, и `<state>.json`:
