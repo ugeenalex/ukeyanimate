@@ -390,5 +390,31 @@ fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, 
         if let Some(op) = run {
             align::apply(doc, tex, ctx, op, to);
         }
+        row(ui, "Отразить", |ui| {
+            if icons::button(ui, icons::FLIP_H, "Отразить по горизонтали").clicked() {
+                flip(doc, true);
+            }
+            if icons::button(ui, icons::FLIP_V, "Отразить по вертикали").clicked() {
+                flip(doc, false);
+            }
+        });
     });
+}
+
+/// Отражение выделенных частей относительно их точек вращения (масштаб со знаком минус).
+fn flip(doc: &mut Document, horizontal: bool) {
+    let roots = doc.selected_roots();
+    if roots.is_empty() {
+        return;
+    }
+    doc.checkpoint();
+    for id in roots {
+        let mut t = doc.local_of(id);
+        if horizontal {
+            t.scale.x = -t.scale.x;
+        } else {
+            t.scale.y = -t.scale.y;
+        }
+        doc.write_local(id, t);
+    }
 }

@@ -13,9 +13,13 @@ use crate::widgets;
 
 const NAME_W: f32 = 290.0;
 const RULER_H: f32 = 28.0;
-const HSCROLL_H: f32 = 10.0;
+const FOOTER_H: f32 = 36.0;
+const ZOOM_W: f32 = 190.0;
+const BASE_FRAME_W: f32 = 16.0;
+const MIN_FRAME_W: f32 = 6.0;
+const MAX_FRAME_W: f32 = 40.0;
 /// Сколько пустых кадров показывать за последним используемым.
-const TAIL: u32 = 60;
+const TAIL: u32 = 10;
 
 const END_COLOR: Color32 = Color32::from_rgb(90, 160, 255);
 const ONION_BEFORE: Color32 = Color32::from_rgb(90, 140, 255);
@@ -29,6 +33,11 @@ const KEY_CELL: Color32 = Color32::from_rgb(120, 122, 128);
 
 /// Сетка после раскладки: прямоугольник, отклик, ключ под курсором.
 type GridInfo = (Rect, egui::Response, Option<(PartId, u32)>);
+
+/// Действия, которые выполняет App (файловые диалоги).
+pub enum TimelineAction {
+    ImportSprites,
+}
 
 /// Что тащим по таймлайну.
 #[derive(Clone, Copy)]
@@ -52,7 +61,7 @@ pub struct Timeline {
 
 impl Default for Timeline {
     fn default() -> Self {
-        Self { frame_w: 16.0, scroll_x: 0.0, drag: None, menu_key: None }
+        Self { frame_w: BASE_FRAME_W, scroll_x: 0.0, drag: None, menu_key: None }
     }
 }
 
@@ -78,19 +87,21 @@ impl Geo {
 }
 
 impl Timeline {
-    pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) -> Option<TimelineAction> {
         // содержимое всегда занимает всю панель: иначе изменяемая панель
         // подстраивается под содержимое и «уезжает» при каждой перерисовке
         let rest = (ui.max_rect().bottom() - ui.cursor().top()).max(0.0);
         ui.set_min_height(rest);
         self.toolbar(ui, doc, onion);
         ui.add_space(2.0);
+        // дальше блоки стыкуются без промежутков — высоты считаются точно до низа панели
+        ui.spacing_mut().item_spacing.y = 0.0;
 
         let Some(si) = doc.state else {
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("Эталон — базовая поза персонажа. Выберите или создайте состояние, чтобы анимировать.").color(theme::TEXT_WEAK));
             });
-            return;
+            return None;
         };
 
         let rows = doc.project.rig.walk_tree();
@@ -109,7 +120,9 @@ impl Timeline {
         }
 
         let grid_w = ruler.width();
-        let visible = (used + TAIL).max((grid_w / self.frame_w) as u32 + 1).min(MAX_FRAME);
+        // прокрутка появляется, только когда кадры не помещаются в ширину
+        let fit = (grid_w / self.frame_w).floor() as u32;
+        let visible = (used + TAIL).max(fit).min(MAX_FRAME);
         let max_scroll = (visible as f32 * self.frame_w - grid_w).max(0.0);
         self.follow_playhead(doc, grid_w);
         self.scroll_x = self.scroll_x.clamp(0.0, max_scroll);
@@ -118,38 +131,48 @@ impl Timeline {
         let ruler_resp = ui.interact(ruler, ui.scope_id().with("tl-ruler"), Sense::click_and_drag());
         self.draw_ruler(ui, ruler, geo, doc, onion);
 
-        // тело: слои + сетка, общая вертикальная прокрутка
-        // высота от фактического низа панели: available_height у изменяемой панели «растягивается»
-        let body_h = (ui.max_rect().bottom() - ui.cursor().top() - HSCROLL_H - 8.0).max(34.0);
+        // тело: слои + сетка до низа панели, под ним — прибитая полоса с кнопками и прокруткой
+        let body_h = (ui.max_rect().bottom() - ui.cursor().top() - FOOTER_H).max(theme::LAYER_H);
         let mut grid_info: Option<GridInfo> = None;
         let out = egui::ScrollArea::vertical()
             .id_salt("tl-body")
             .max_height(body_h)
-            .auto_shrink([false, true])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
-            let h = rows.len().max(1) as f32 * theme::LAYER_H;
-            let (content, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
-            let names = Rect::from_min_size(content.min, Vec2::new(NAME_W, h));
-            let grid = Rect::from_min_max(Pos2::new(content.left() + NAME_W, content.top()), content.max);
-            {
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(names));
-                child.spacing_mut().item_spacing.y = 0.0;
-                for (id, _) in &rows {
-                    layer_row::row(&mut child, doc, *id, 0, theme::LAYER_H, opts, &mut acts);
+            .min_scrolled_height(body_h)
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+            .show(ui, |ui| {
+                let rows_h = rows.len() as f32 * theme::LAYER_H;
+                // сетка тянется до низа, даже если слоёв мало
+                let h = rows_h.max(body_h);
+                let (content, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+                let names = Rect::from_min_size(content.min, Vec2::new(NAME_W, h));
+                let grid = Rect::from_min_max(Pos2::new(content.left() + NAME_W, content.top()), content.max);
+                ui.painter().rect_filled(names, 0.0, theme::BG);
+                {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(names));
+                    child.spacing_mut().item_spacing.y = 0.0;
+                    for (id, _) in &rows {
+                        layer_row::row(&mut child, doc, *id, 0, theme::LAYER_H, opts, &mut acts);
+                    }
                 }
-            }
-            let resp = ui.interact(grid, ui.scope_id().with("tl-grid"), Sense::click_and_drag());
-            // рисуем внутри области прокрутки — она обрезает строки, не влезшие по высоте
-            let hovered = self.draw_grid(ui, grid, &resp, geo, doc, si, &rows);
-            grid_info = Some((grid, resp, hovered));
-        });
-        let Some((grid, grid_resp, hovered_key)) = grid_info else { return };
+                let resp = ui.interact(grid, ui.scope_id().with("tl-grid"), Sense::click_and_drag());
+                // рисуем внутри области прокрутки — она обрезает строки, не влезшие по высоте
+                let hovered = self.draw_grid(ui, grid, &resp, geo, doc, si, &rows);
+                grid_info = Some((grid, resp, hovered));
+            });
+        let (grid, grid_resp, hovered_key) = grid_info?;
         let body_view = out.inner_rect;
 
-        // горизонтальная полоса прокрутки под сеткой
-        let (bar_row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HSCROLL_H), Sense::hover());
-        let track = Rect::from_min_max(Pos2::new(bar_row.left() + NAME_W, bar_row.top() + 2.0), Pos2::new(bar_row.right(), bar_row.bottom()));
+        // нижняя полоса: кнопки слоёв | прокрутка кадров | масштаб
+        let (footer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), FOOTER_H), Sense::hover());
+        ui.painter().rect_filled(footer, 0.0, theme::PANEL);
+        ui.painter().line_segment([footer.left_top(), footer.right_top()], Stroke::new(1.0, theme::SEPARATOR));
+        let left = Rect::from_min_size(footer.min, Vec2::new(NAME_W, FOOTER_H));
+        let zoom = Rect::from_min_max(Pos2::new(footer.right() - ZOOM_W, footer.top()), footer.max);
+        let track = Rect::from_min_max(Pos2::new(ruler.left(), footer.center().y - 5.0), Pos2::new(zoom.left() - 10.0, footer.center().y + 5.0));
+        let action = self.footer_buttons(ui, left, doc);
         self.scrollbar(ui, track, visible as f32 * self.frame_w, grid_w, max_scroll);
+        self.zoom_controls(ui, zoom);
 
         let visible_grid = grid.intersect(body_view);
         self.draw_playhead_line(ui, visible_grid.union(ruler), geo, doc, ruler);
@@ -157,6 +180,49 @@ impl Timeline {
         self.wheel(ui, ruler.union(visible_grid), &ruler_resp, &grid_resp, max_scroll);
         self.interact(ui, geo, ruler, &ruler_resp, grid, &grid_resp, doc, si, &rows, hovered_key, onion);
         layer_row::apply(ui, doc, acts);
+        action
+    }
+
+    fn footer_buttons(&self, ui: &mut egui::Ui, rect: Rect, doc: &mut Document) -> Option<TimelineAction> {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let ui = &mut child;
+        let mut action = None;
+        if icons::button(ui, icons::IMAGE, "Импорт PNG как частей").clicked() {
+            action = Some(TimelineAction::ImportSprites);
+        }
+        if icons::button(ui, icons::FOLDER, "Новая группа").clicked() {
+            doc.add_group();
+        }
+        if icons::enabled_button(ui, !doc.selection.is_empty(), icons::TRASH, "Удалить выделенные части (Del)").clicked() {
+            doc.delete_selected();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sel = doc.selected;
+            if icons::enabled_button(ui, sel.is_some(), icons::CHEVRON_DOWN, "Ниже").clicked() {
+                if let Some(id) = sel {
+                    doc.checkpoint();
+                    doc.project.rig.move_sibling(id, 1);
+                }
+            }
+            if icons::enabled_button(ui, sel.is_some(), icons::CHEVRON_UP, "Выше").clicked() {
+                if let Some(id) = sel {
+                    doc.checkpoint();
+                    doc.project.rig.move_sibling(id, -1);
+                }
+            }
+        });
+        action
+    }
+
+    fn zoom_controls(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let ui = &mut child;
+        let mut pct = self.frame_w / BASE_FRAME_W * 100.0;
+        if widgets::num_w(ui, &mut pct, "", " %", 1.0, 0, 70.0).on_hover_text("Масштаб кадров (Ctrl+колесо)").changed() {
+            self.frame_w = (pct / 100.0 * BASE_FRAME_W).clamp(MIN_FRAME_W, MAX_FRAME_W);
+        }
+        ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(40.0);
+        ui.add(egui::Slider::new(&mut self.frame_w, MIN_FRAME_W..=MAX_FRAME_W).show_value(false));
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion) {
@@ -213,10 +279,6 @@ impl Timeline {
                     .on_hover_text("Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу");
             }
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().slider_width = 110.0;
-                ui.add(egui::Slider::new(&mut self.frame_w, 6.0..=40.0).show_value(false)).on_hover_text("Масштаб кадров (Ctrl+колесо)");
-            });
         });
     }
 
@@ -362,8 +424,10 @@ impl Timeline {
 
     fn scrollbar(&mut self, ui: &egui::Ui, track: Rect, total: f32, view: f32, max_scroll: f32) {
         let painter = ui.painter_at(track);
-        painter.rect_filled(track, 4.0, theme::FIELD);
+        painter.rect_filled(track, 5.0, theme::FIELD);
         if max_scroll <= 0.0 {
+            // прокручивать нечего — ползунок во всю ширину, неактивный
+            painter.rect_filled(track, 5.0, Color32::from_gray(58));
             return;
         }
         let thumb_w = (view / total * track.width()).max(30.0);
@@ -371,7 +435,7 @@ impl Timeline {
         let thumb = Rect::from_min_size(Pos2::new(x, track.top()), Vec2::new(thumb_w, track.height()));
         let resp = ui.interact(track, ui.scope_id().with("tl-hscroll"), Sense::click_and_drag());
         let hot = resp.hovered() || matches!(self.drag, Some(Drag::Scrollbar { .. }));
-        painter.rect_filled(thumb, 4.0, if hot { Color32::from_gray(110) } else { Color32::from_gray(80) });
+        painter.rect_filled(thumb, 5.0, if hot { Color32::from_gray(110) } else { Color32::from_gray(80) });
 
         if resp.drag_started() {
             let p = ui.input(|i| i.pointer.press_origin()).unwrap_or(thumb.center());
@@ -401,7 +465,7 @@ impl Timeline {
         if zoom != 1.0 || (mods.command && delta.y != 0.0) {
             let k = if zoom != 1.0 { zoom } else { (delta.y * 0.002).exp() };
             let old = self.frame_w;
-            self.frame_w = (self.frame_w * k).clamp(6.0, 40.0);
+            self.frame_w = (self.frame_w * k).clamp(MIN_FRAME_W, MAX_FRAME_W);
             // масштаб относительно курсора
             let rel = p.x - area.left() + self.scroll_x;
             self.scroll_x = (rel * self.frame_w / old - (p.x - area.left())).clamp(0.0, max_scroll.max(0.0) * self.frame_w / old);

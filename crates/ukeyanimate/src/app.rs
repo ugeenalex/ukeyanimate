@@ -10,7 +10,7 @@ use crate::icons;
 use crate::settings::{Settings, UI_SCALES};
 use ukey_core::export::ExportLayout;
 use crate::{theme, widgets};
-use crate::panels::timeline::{self, Timeline};
+use crate::panels::timeline::{self, Timeline, TimelineAction};
 use crate::panels::viewport::{Onion, Viewport};
 use crate::textures::TextureCache;
 
@@ -564,16 +564,20 @@ impl eframe::App for App {
             });
         });
 
+        let mut t_action = None;
         let bottom = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
         egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(300.0).min_size(140.0).show(ui, |ui| {
-            widgets::panel_header(ui, "Таймлайн");
-            self.timeline.ui(ui, &mut self.doc, &mut self.onion);
+            ui.add_space(4.0);
+            t_action = self.timeline.ui(ui, &mut self.doc, &mut self.onion);
         });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.viewport.ui(ui, &mut self.doc, &mut self.textures, &self.onion);
         });
 
+        if let Some(TimelineAction::ImportSprites) = t_action {
+            self.jobs.pick_import(self.doc.dir());
+        }
         if let Some(HierarchyAction::ImportSprites) = h_action {
             self.jobs.pick_import(self.doc.dir());
         }

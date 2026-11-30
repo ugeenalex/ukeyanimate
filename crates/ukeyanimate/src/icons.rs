@@ -41,6 +41,9 @@ pub const DISTRIBUTE_V: ImageSource<'static> = egui::include_image!("../assets/i
 pub const FOLDER_OPEN: ImageSource<'static> = egui::include_image!("../assets/icons/folder-open.svg");
 pub const EXPORT: ImageSource<'static> = egui::include_image!("../assets/icons/file-export.svg");
 pub const RESET: ImageSource<'static> = egui::include_image!("../assets/icons/restore.svg");
+pub const FLIP_H: ImageSource<'static> = egui::include_image!("../assets/icons/flip-horizontal.svg");
+pub const FLIP_V: ImageSource<'static> = egui::include_image!("../assets/icons/flip-vertical.svg");
+pub const CHEVRON_UP: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-up.svg");
 pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {
     Image::new(src).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(ui.visuals().text_color())
 }
