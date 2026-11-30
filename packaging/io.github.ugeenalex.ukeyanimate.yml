@@ -12,6 +12,8 @@ finish-args:
   - --device=dri
   # проект хранит относительные пути к PNG и читает их напрямую с диска
   - --filesystem=home
+  # проверка обновлений (version.json на GitHub Pages)
+  - --share=network
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
   env:

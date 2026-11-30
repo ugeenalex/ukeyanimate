@@ -252,6 +252,16 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("{}×{} · кадр {}", "{}×{} · frame {}"),
     ("шахматка", "checkerboard"),
     ("Нет видимых спрайтов", "No visible sprites"),
+    // о программе
+    ("Справка", "Help"),
+    ("О программе…", "About…"),
+    ("О программе", "About"),
+    ("Версия {}", "Version {}"),
+    ("Проверка обновлений…", "Checking for updates…"),
+    ("Установлена последняя версия", "You have the latest version"),
+    ("Не удалось проверить обновления", "Couldn't check for updates"),
+    ("Доступна версия {}", "Version {} is available"),
+    ("Обновить: flatpak update", "Update: flatpak update"),
     // сообщения ядра
     ("не удалось прочитать {}", "couldn't read {}"),
     ("повреждённый файл проекта", "the project file is damaged"),

@@ -8,6 +8,7 @@ use crate::panels::states;
 use crate::preview::Preview;
 use crate::panels::inspector::{self, InspectorAction, InspectorState};
 use crate::icons;
+use crate::about::About;
 use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
 use ukey_core::export::ExportLayout;
 use crate::{theme, widgets};
@@ -56,6 +57,7 @@ pub struct App {
     allow_close: bool,
     seen_revision: u64,
     last_title: String,
+    about: About,
 }
 
 impl App {
@@ -82,6 +84,7 @@ impl App {
             allow_close: false,
             seen_revision: 0,
             last_title: String::new(),
+            about: About::new(&cc.egui_ctx),
         };
         if let Some(p) = open {
             app.open_path(p);
@@ -503,6 +506,13 @@ impl App {
                 });
             });
 
+            ui.menu_button(tr("Справка"), |ui| {
+                if ui.button(tr("О программе…")).clicked() {
+                    self.about.open = true;
+                    ui.close();
+                }
+            });
+
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.jobs.busy {
                     ui.spinner();
@@ -616,6 +626,10 @@ impl eframe::App for App {
         self.preview.ui(&ctx, &self.doc);
         self.confirm_dialog(&ctx);
         self.export_window(&ctx);
+        self.about.window(&ctx);
+        if let Some(v) = self.about.take_announcement() {
+            self.info(crate::i18n::tf("Доступна версия {}", &[&v]));
+        }
         if self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

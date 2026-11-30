@@ -51,6 +51,9 @@ jobs:
           cp -r repo site/repo
           cp README.md site/ 2>/dev/null || true
           touch site/.nojekyll
+          # версия для проверки обновлений в «О программе»
+          ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          printf '{"version": "%s"}\n' "$ver" > site/version.json
 
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
