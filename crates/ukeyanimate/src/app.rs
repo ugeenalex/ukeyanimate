@@ -575,7 +575,7 @@ impl eframe::App for App {
         let bottom = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
         egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(300.0).min_size(140.0).show(ui, |ui| {
             ui.add_space(4.0);
-            t_action = self.timeline.ui(ui, &mut self.doc, &mut self.onion, &mut self.preview.open);
+            t_action = self.timeline.ui(ui, &mut self.doc, &mut self.textures, &mut self.onion, &mut self.preview.open);
         });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {

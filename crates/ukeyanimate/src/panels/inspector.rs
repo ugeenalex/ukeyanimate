@@ -69,7 +69,11 @@ pub fn ui(
             transform_rows(ui, doc, tex, &ctx, id, st);
             misc_rows(ui, doc, id);
         });
-        effects_section(ui, doc, id);
+        if doc.state.is_some() {
+            effects_section(ui, doc, id);
+        } else {
+            ui.label(egui::RichText::new("Эффекты слоя — в панели под вьюпортом, на месте кадров").color(theme::TEXT_WEAK));
+        }
     }
     if n >= 1 {
         align_section(ui, doc, tex, &ctx, st);
@@ -460,7 +464,7 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
         if changed {
             doc.write_effect(id, e);
         }
-        let note = if doc.state.is_some() { "В состоянии правка ставит ключ эффекта на текущий кадр" } else { "Действует во всех состояниях и на дочерние части" };
+        let note = "Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне";
         ui.label(egui::RichText::new(note).color(theme::TEXT_WEAK));
     });
 }

@@ -12,6 +12,16 @@ use crate::textures::used_sprites;
 
 pub const MAX_FRAME: u32 = 100_000;
 
+/// Какой эффект открыт в панели эффектов (для маркеров во вьюпорте).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FxTab {
+    #[default]
+    Alpha,
+    Brightness,
+    Tint,
+    Gradient,
+}
+
 /// Открытый проект + состояние редактирования. Все изменения модели идут через методы,
 /// которые сначала делают `checkpoint()` — так undo работает единообразно.
 pub struct Document {
@@ -24,6 +34,10 @@ pub struct Document {
     /// Растёт при каждой правке, включая промежуточные значения при перетаскивании (для предпросмотра).
     pub edits: u64,
 
+    /// Открытый эффект в панели эффектов; `Gradient` включает маркеры градиента во вьюпорте.
+    pub fx_tab: FxTab,
+    /// Панель эффектов сейчас на экране (эталон).
+    pub fx_panel_visible: bool,
     /// Основная (активная) часть: её показывает инспектор и рамка трансформации.
     pub selected: Option<PartId>,
     /// Все выделенные части, включая основную. Менять через `select_*`.
@@ -52,6 +66,8 @@ impl Default for Document {
             history: History::default(),
             revision: 0,
             edits: 0,
+            fx_tab: FxTab::default(),
+            fx_panel_visible: false,
             selected: None,
             selection: Vec::new(),
             anchor: None,

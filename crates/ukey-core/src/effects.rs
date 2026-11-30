@@ -2,14 +2,64 @@
 //! Все сводятся к аффинному преобразованию цвета `rgb' = rgb·mul + add`, `a' = a·alpha`,
 //! поэтому эффекты групп просто компонуются вниз по дереву.
 
+use glam::{Affine2, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::anim::Lerp;
+
+/// Градиентная прозрачность: непрозрачно у `from`, прозрачно у `to` (координаты части).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GradientMask {
+    pub on: bool,
+    pub from: Vec2,
+    pub to: Vec2,
+    /// Маска части со спрайтом действует и на её детей. У группы — всегда.
+    pub affect_children: bool,
+}
+
+impl Default for GradientMask {
+    fn default() -> Self {
+        Self { on: false, from: Vec2::ZERO, to: Vec2::new(0.0, 50.0), affect_children: false }
+    }
+}
+
+/// Маска, готовая к применению: мир → координаты владельца.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mask {
+    pub world_to_local: Affine2,
+    pub from: Vec2,
+    pub to: Vec2,
+}
+
+impl Mask {
+    /// Множитель прозрачности в мировой точке.
+    pub fn factor(&self, world: Vec2) -> f32 {
+        let p = self.world_to_local.transform_point2(world);
+        let d = self.to - self.from;
+        let len2 = d.length_squared();
+        if len2 < 1e-6 {
+            return 1.0;
+        }
+        let t = ((p - self.from).dot(d) / len2).clamp(0.0, 1.0);
+        // плавный переход (smoothstep), чтобы стык не был заметен
+        1.0 - t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// Произведение множителей нескольких масок.
+pub fn mask_factor(masks: &[Mask], world: Vec2) -> f32 {
+    masks.iter().fold(1.0, |a, m| a * m.factor(world))
+}
 
 /// Эффект, заданный на части (в эталоне).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Effect {
+    /// Включённость эффектов (как галочки стилей слоя в Photoshop). Значения сохраняются и при выключении.
+    pub alpha_on: bool,
+    pub brightness_on: bool,
+    pub tint_on: bool,
     /// 0..1
     pub alpha: f32,
     /// -1..1: минус — к чёрному, плюс — к белому.
@@ -17,35 +67,77 @@ pub struct Effect {
     pub tint: [u8; 3],
     /// 0..1 — доля тона.
     pub tint_amount: f32,
+    pub gradient: GradientMask,
 }
 
 impl Default for Effect {
     fn default() -> Self {
-        Self { alpha: 1.0, brightness: 0.0, tint: [255, 80, 80], tint_amount: 0.0 }
+        Self {
+            alpha_on: false,
+            brightness_on: false,
+            tint_on: false,
+            alpha: 1.0,
+            brightness: 0.0,
+            tint: [255, 80, 80],
+            tint_amount: 0.0,
+            gradient: GradientMask::default(),
+        }
     }
 }
 
 impl Effect {
-    pub fn is_identity(&self) -> bool {
-        (self.alpha - 1.0).abs() < 1e-4 && self.brightness.abs() < 1e-4 && self.tint_amount.abs() < 1e-4
+    /// Значения с учётом галочек: выключенный эффект не действует.
+    pub fn active(&self) -> Effect {
+        let d = Effect::default();
+        Effect {
+            alpha: if self.alpha_on { self.alpha } else { d.alpha },
+            brightness: if self.brightness_on { self.brightness } else { d.brightness },
+            tint_amount: if self.tint_on { self.tint_amount } else { d.tint_amount },
+            ..*self
+        }
     }
 
+    pub fn is_identity(&self) -> bool {
+        let a = self.active();
+        (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && !self.gradient.on
+    }
+
+    /// Старые проекты без галочек: включаем то, что уже задано.
+    pub fn migrate_flags(&mut self) {
+        if !self.alpha_on && (self.alpha - 1.0).abs() > 1e-4 {
+            self.alpha_on = true;
+        }
+        if !self.brightness_on && self.brightness.abs() > 1e-4 {
+            self.brightness_on = true;
+        }
+        if !self.tint_on && self.tint_amount.abs() > 1e-4 {
+            self.tint_on = true;
+        }
+    }
+
+    /// Активные значения плюс смещение ключей состояния.
     pub fn with(&self, off: &FxOffset) -> Effect {
+        let a = self.active();
         Effect {
-            alpha: (self.alpha + off.alpha).clamp(0.0, 1.0),
-            brightness: (self.brightness + off.brightness).clamp(-1.0, 1.0),
-            tint: self.tint,
-            tint_amount: (self.tint_amount + off.tint_amount).clamp(0.0, 1.0),
+            alpha: (a.alpha + off.alpha).clamp(0.0, 1.0),
+            brightness: (a.brightness + off.brightness).clamp(-1.0, 1.0),
+            tint_amount: (a.tint_amount + off.tint_amount).clamp(0.0, 1.0),
+            alpha_on: true,
+            brightness_on: true,
+            tint_on: true,
+            ..*self
         }
     }
 
     pub fn xform(&self) -> ColorXform {
+        let e = self.active();
+        let (t_amount, bright, alpha) = (e.tint_amount, e.brightness, e.alpha);
         // тон: смешать с цветом; яркость: смешать с белым или чёрным
-        let t = self.tint_amount;
+        let t = t_amount;
         let c = self.tint.map(|v| v as f32 / 255.0);
         let mut mul = [1.0 - t; 3];
         let mut add = [c[0] * t, c[1] * t, c[2] * t];
-        let b = self.brightness;
+        let b = bright;
         if b >= 0.0 {
             for i in 0..3 {
                 mul[i] *= 1.0 - b;
@@ -57,7 +149,7 @@ impl Effect {
                 add[i] *= 1.0 + b;
             }
         }
-        ColorXform { mul, add, alpha: self.alpha }
+        ColorXform { mul, add, alpha }
     }
 }
 
@@ -70,11 +162,13 @@ pub struct FxOffset {
 }
 
 impl FxOffset {
+    /// Смещение от активных значений эталона до `target` (его значения считаются действующими).
     pub fn between(base: &Effect, target: &Effect) -> Self {
+        let b = base.active();
         Self {
-            alpha: target.alpha - base.alpha,
-            brightness: target.brightness - base.brightness,
-            tint_amount: target.tint_amount - base.tint_amount,
+            alpha: target.alpha - b.alpha,
+            brightness: target.brightness - b.brightness,
+            tint_amount: target.tint_amount - b.tint_amount,
         }
     }
 }
@@ -138,21 +232,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gradient_mask() {
+        let m = Mask { world_to_local: Affine2::IDENTITY, from: Vec2::new(0.0, 0.0), to: Vec2::new(0.0, 10.0) };
+        assert!((m.factor(Vec2::new(3.0, -5.0)) - 1.0).abs() < 1e-6);
+        assert!((m.factor(Vec2::new(0.0, 5.0)) - 0.5).abs() < 1e-6);
+        assert!(m.factor(Vec2::new(0.0, 20.0)).abs() < 1e-6);
+    }
+
+    #[test]
     fn identity_and_compose() {
         let e = Effect::default();
         assert!(e.is_identity());
         assert_eq!(e.xform(), ColorXform::IDENTITY);
-        let half = Effect { alpha: 0.5, ..Default::default() }.xform();
+        let half = Effect { alpha: 0.5, alpha_on: true, ..Default::default() }.xform();
+        // выключенный эффект не действует
+        assert_eq!(Effect { alpha: 0.5, ..Default::default() }.xform(), ColorXform::IDENTITY);
         let c = ColorXform::then_parent(&half, &half);
         assert!((c.alpha - 0.25).abs() < 1e-6);
     }
 
     #[test]
     fn brightness_and_tint() {
-        let white = Effect { brightness: 1.0, ..Default::default() }.xform();
+        let white = Effect { brightness: 1.0, brightness_on: true, ..Default::default() }.xform();
         let p = white.apply_premul([0.2, 0.3, 0.4, 1.0]);
         assert!((p[0] - 1.0).abs() < 1e-5 && (p[2] - 1.0).abs() < 1e-5);
-        let red = Effect { tint: [255, 0, 0], tint_amount: 1.0, ..Default::default() }.xform();
+        let red = Effect { tint: [255, 0, 0], tint_amount: 1.0, tint_on: true, ..Default::default() }.xform();
         let p = red.apply_premul([0.2, 0.3, 0.4, 0.5]);
         assert!((p[0] - 0.5).abs() < 1e-5 && p[1].abs() < 1e-5);
     }

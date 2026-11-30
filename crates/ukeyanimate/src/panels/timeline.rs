@@ -4,7 +4,9 @@
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use ukey_core::{Easing, PartId};
 
+use super::fx_panel;
 use super::layer_row::{self, RowAction, RowOptions};
+use crate::textures::TextureCache;
 use super::viewport::Onion;
 use crate::document::{Document, MAX_FRAME};
 use crate::icons;
@@ -87,7 +89,8 @@ impl Geo {
 }
 
 impl Timeline {
-    pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool) -> Option<TimelineAction> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, onion: &mut Onion, preview: &mut bool) -> Option<TimelineAction> {
+        doc.fx_panel_visible = false;
         // содержимое всегда занимает всю панель: иначе изменяемая панель
         // подстраивается под содержимое и «уезжает» при каждой перерисовке
         let rest = (ui.max_rect().bottom() - ui.cursor().top()).max(0.0);
@@ -176,16 +179,11 @@ impl Timeline {
                 let hovered = match si {
                     Some(si) => self.draw_grid(ui, grid, &resp, geo, doc, si, &rows),
                     None => {
-                        let p = ui.painter_at(grid);
-                        p.rect_filled(grid, 0.0, GRID_BG);
+                        // в эталоне кадров нет — на их месте панель эффектов слоя
+                        ui.painter_at(grid).rect_filled(grid, 0.0, GRID_BG);
                         let view = ui.clip_rect().intersect(grid);
-                        p.text(
-                            view.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "Эталон — базовая поза. Выберите состояние, чтобы анимировать",
-                            theme::body(),
-                            theme::TEXT_WEAK,
-                        );
+                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(view));
+                        fx_panel::ui(&mut child, view, doc, tex);
                         None
                     }
                 };
@@ -210,13 +208,6 @@ impl Timeline {
             self.draw_playhead_line(ui, visible_grid.union(ruler), geo, doc, ruler);
             self.wheel(ui, ruler.union(visible_grid), &ruler_resp, &grid_resp, max_scroll);
             self.interact(ui, geo, ruler, &ruler_resp, grid, &grid_resp, doc, si, &rows, hovered_key, onion);
-        } else if grid_resp.clicked() {
-            // в эталоне клик по строке сетки выбирает часть
-            let i = grid_resp.interact_pointer_pos().map(|p| ((p.y - grid.top()) / theme::LAYER_H).floor() as i64);
-            match i.and_then(|i| usize::try_from(i).ok()).and_then(|i| rows.get(i)) {
-                Some((id, _)) => doc.select_only(Some(*id)),
-                None => doc.select_only(None),
-            }
         }
         layer_row::apply(ui, doc, acts);
         action

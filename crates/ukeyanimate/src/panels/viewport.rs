@@ -59,12 +59,14 @@ pub struct Viewport {
     zoom: f32,
     gesture: Option<Gesture>,
     guide_drag: Option<GuideDrag>,
+    /// Перетаскиваемый маркер градиента: часть и «начало» (`true`) или «конец».
+    grad_drag: Option<(PartId, bool)>,
     pub settings: ViewSettings,
 }
 
 impl Default for Viewport {
     fn default() -> Self {
-        Self { pan: Vec2::new(0.0, 80.0), zoom: 1.0, gesture: None, guide_drag: None, settings: ViewSettings::default() }
+        Self { pan: Vec2::new(0.0, 80.0), zoom: 1.0, gesture: None, guide_drag: None, grad_drag: None, settings: ViewSettings::default() }
     }
 }
 
@@ -208,7 +210,8 @@ impl Viewport {
             guides::draw_guides(&painter, rect, &doc.project.guides, view, self.guide_drag);
         }
 
-        let guide_busy = self.handle_guides(ui, &resp, doc, rect, view);
+        let grad_busy = self.gradient_handles(ui, &painter, &resp, doc, view);
+        let guide_busy = grad_busy || self.handle_guides(ui, &resp, doc, rect, view);
         if !guide_busy {
             self.handle_edit(ui, &resp, doc, tex, view, frame.as_ref());
         }
@@ -234,6 +237,58 @@ impl Viewport {
             crate::theme::body(),
             Color32::from_gray(140),
         );
+    }
+
+    /// Маркеры градиентной прозрачности выбранной части (когда в панели эффектов открыт градиент).
+    /// `true`, если жест занят маркером.
+    fn gradient_handles(&mut self, ui: &egui::Ui, painter: &egui::Painter, resp: &egui::Response, doc: &mut Document, view: Affine2) -> bool {
+        let id = doc.selected.filter(|id| doc.selection.len() == 1 && doc.project.rig.parts.contains_key(*id));
+        let show = doc.fx_panel_visible && doc.fx_tab == crate::document::FxTab::Gradient;
+        let Some(id) = id.filter(|id| show && doc.project.rig.parts[*id].effect.gradient.on) else {
+            self.grad_drag = None;
+            return false;
+        };
+        let world = doc.project.rig.world(id, doc.current_state(), doc.frame as f32);
+        let g = doc.project.rig.parts[id].effect.gradient;
+        let a = to_pos(view.transform_point2(world.transform_point2(g.from)));
+        let b = to_pos(view.transform_point2(world.transform_point2(g.to)));
+        let accent = Color32::from_rgb(0, 200, 230);
+        painter.line_segment([a, b], Stroke::new(1.5, accent));
+        painter.circle(a, 6.0, Color32::WHITE, Stroke::new(2.0, accent));
+        painter.circle(b, 6.0, Color32::from_gray(25), Stroke::new(2.0, accent));
+        painter.text(a + egui::vec2(9.0, -9.0), egui::Align2::LEFT_BOTTOM, "100%", crate::theme::body(), accent);
+        painter.text(b + egui::vec2(9.0, -9.0), egui::Align2::LEFT_BOTTOM, "0%", crate::theme::body(), accent);
+
+        let near = |p: Pos2, q: Pos2| (p - q).length() <= 9.0;
+        if let Some(p) = resp.hover_pos() {
+            if near(p, a) || near(p, b) {
+                ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            }
+        }
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
+                if near(p, a) || near(p, b) {
+                    doc.checkpoint();
+                    self.grad_drag = Some((id, near(p, a)));
+                }
+            }
+        }
+        let Some((gid, start)) = self.grad_drag else { return false };
+        if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
+            let local = world.inverse().transform_point2(view.inverse().transform_point2(Vec2::new(p.x, p.y)));
+            let g = &mut doc.project.rig.parts[gid].effect.gradient;
+            if start {
+                g.from = local;
+            } else {
+                g.to = local;
+            }
+            doc.dirty = true;
+            doc.edits += 1;
+        }
+        if resp.drag_stopped() {
+            self.grad_drag = None;
+        }
+        true
     }
 
     /// Создание и перетаскивание направляющих. `true`, если жест занят направляющей.
@@ -555,6 +610,34 @@ fn draw_items(
         Shape::mesh(mesh)
     };
     let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    // с градиентной маской: квад дробится на сетку, прозрачность — по вершинам
+    let masked = |handle: egui::TextureId, size: Vec2, it: &DrawItem<'_>, c: Color32| {
+        const N: usize = 16;
+        let mut mesh = egui::Mesh::with_texture(handle);
+        for j in 0..=N {
+            for i in 0..=N {
+                let uv = Vec2::new(i as f32 / N as f32, j as f32 / N as f32);
+                let world = it.world.transform_point2(uv * size);
+                let k = ukey_core::effects::mask_factor(&it.masks, world);
+                let col = Color32::from_rgba_premultiplied(
+                    (c.r() as f32 * k) as u8,
+                    (c.g() as f32 * k) as u8,
+                    (c.b() as f32 * k) as u8,
+                    (c.a() as f32 * k) as u8,
+                );
+                mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(view.transform_point2(world)), uv: Pos2::new(uv.x, uv.y), color: col });
+            }
+        }
+        let w = (N + 1) as u32;
+        for j in 0..N as u32 {
+            for i in 0..N as u32 {
+                let a = j * w + i;
+                mesh.add_triangle(a, a + 1, a + w + 1);
+                mesh.add_triangle(a, a + w + 1, a + w);
+            }
+        }
+        Shape::mesh(mesh)
+    };
     for it in items {
         let Some(t) = tex.get(ctx, dir, it.sprite) else { continue };
         let (id, size) = (t.handle.id(), t.size);
@@ -565,13 +648,21 @@ fn draw_items(
             let a = fx.alpha;
             Color32::from_rgba_premultiplied(to8(fx.mul[0] * a), to8(fx.mul[1] * a), to8(fx.mul[2] * a), to8(a))
         });
-        painter.add(quad(id, size, m, c));
+        if it.masks.is_empty() || color.is_some() {
+            painter.add(quad(id, size, m, c));
+        } else {
+            painter.add(masked(id, size, it, c));
+        }
         // проход 2: добавка цвета (тон, осветление) — белый силуэт с нулевой альфой = аддитивное смешение
         if color.is_none() && fx.has_add() {
             if let Some(sil) = tex.silhouette(ctx, dir, it.sprite) {
                 let a = fx.alpha;
                 let add = Color32::from_rgba_premultiplied(to8(fx.add[0] * a), to8(fx.add[1] * a), to8(fx.add[2] * a), 0);
-                painter.add(quad(sil, size, m, add));
+                if it.masks.is_empty() {
+                    painter.add(quad(sil, size, m, add));
+                } else {
+                    painter.add(masked(sil, size, it, add));
+                }
             }
         }
     }

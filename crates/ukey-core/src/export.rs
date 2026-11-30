@@ -82,6 +82,7 @@ fn sample_premul(img: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
 /// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра.
 pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, w: u32, h: u32) -> RgbaImage {
     let mut acc = vec![[0.0f32; 4]; (w * h) as usize];
+    let view_inv = view.inverse();
     for item in items {
         let Some(img) = sprites.get(item.sprite) else { continue };
         let m = view * item.world;
@@ -99,7 +100,11 @@ pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, 
         for y in lo.y as u32..hi.y as u32 {
             for x in lo.x as u32..hi.x as u32 {
                 let src = inv.transform_point2(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
-                let s = item.color.apply_premul(sample_premul(img, src.x, src.y));
+                let mut s = item.color.apply_premul(sample_premul(img, src.x, src.y));
+                if !item.masks.is_empty() {
+                    let k = crate::effects::mask_factor(&item.masks, view_inv.transform_point2(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
+                    s = s.map(|c| c * k);
+                }
                 if s[3] <= 0.0 {
                     continue;
                 }

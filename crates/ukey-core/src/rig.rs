@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use slotmap::{new_key_type, SecondaryMap, SlotMap};
 
 use crate::anim::PartTracks;
-use crate::effects::{ColorXform, Effect, FxOffset};
+use crate::effects::{ColorXform, Effect, FxOffset, Mask};
 use crate::transform::{Offset, Transform};
 
 new_key_type! {
@@ -117,6 +117,8 @@ pub struct DrawItem<'a> {
     pub world: Affine2,
     /// Итоговый цветовой эффект с учётом родителей.
     pub color: ColorXform,
+    /// Градиентные маски части и её родителей.
+    pub masks: Vec<Mask>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -336,9 +338,9 @@ impl Rig {
     /// Итоговый список отрисовки (от дальнего к ближнему). Общий для вьюпорта, onion skin и экспорта.
     pub fn evaluate<'a>(&'a self, state: Option<&'a State>, frame: f32) -> Vec<DrawItem<'a>> {
         let mut out: Vec<(i32, usize, DrawItem<'a>)> = Vec::with_capacity(self.parts.len());
-        let mut stack: Vec<(PartId, Affine2, ColorXform)> =
-            self.roots.iter().rev().map(|r| (*r, Affine2::IDENTITY, ColorXform::IDENTITY)).collect();
-        while let Some((id, parent, parent_color)) = stack.pop() {
+        let mut stack: Vec<(PartId, Affine2, ColorXform, Vec<Mask>)> =
+            self.roots.iter().rev().map(|r| (*r, Affine2::IDENTITY, ColorXform::IDENTITY, Vec::new())).collect();
+        while let Some((id, parent, parent_color, mut masks)) = stack.pop() {
             // Невидимая часть скрывает и потомков — как у слоёв в редакторах.
             if !self.visible_of(id, state) {
                 continue;
@@ -346,11 +348,20 @@ impl Rig {
             let part = &self.parts[id];
             let world = parent * self.local(id, state, frame).to_affine(part.pivot);
             let color = ColorXform::then_parent(&self.effect_of(id, state, frame).xform(), &parent_color);
-            if let Some(sprite) = self.sprite_of(id, state).filter(|_| color.alpha > 0.0) {
+            let g = part.effect.gradient;
+            let own = g.on.then(|| Mask { world_to_local: world.inverse(), from: g.from, to: g.to });
+            let sprite = self.sprite_of(id, state);
+            if let Some(sprite) = sprite.filter(|_| color.alpha > 0.0) {
+                let mut item_masks = masks.clone();
+                item_masks.extend(own);
                 let order = out.len();
-                out.push((self.z_of(id, state), order, DrawItem { part: id, sprite, world, color }));
+                out.push((self.z_of(id, state), order, DrawItem { part: id, sprite, world, color, masks: item_masks }));
             }
-            stack.extend(part.children.iter().rev().map(|c| (*c, world, color)));
+            // детям маска передаётся, если это группа или так задано
+            if g.affect_children || sprite.is_none() {
+                masks.extend(own);
+            }
+            stack.extend(part.children.iter().rev().map(|c| (*c, world, color, masks.clone())));
         }
         out.sort_by_key(|(z, order, _)| (*z, *order));
         out.into_iter().map(|(_, _, d)| d).collect()
@@ -466,7 +477,9 @@ mod tests {
     fn effects_compose_and_animate() {
         let (mut r, body, head) = rig();
         r.parts[body].effect.alpha = 0.5;
+        r.parts[body].effect.alpha_on = true;
         r.parts[head].effect.alpha = 0.5;
+        r.parts[head].effect.alpha_on = true;
         let items = r.evaluate(None, 0.0);
         let h = items.iter().find(|i| i.part == head).unwrap();
         assert!((h.color.alpha - 0.25).abs() < 1e-5);

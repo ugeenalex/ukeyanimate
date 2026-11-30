@@ -46,6 +46,10 @@ pub const FLIP_V: ImageSource<'static> = egui::include_image!("../assets/icons/f
 pub const CHEVRON_UP: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-up.svg");
 pub const FX: ImageSource<'static> = egui::include_image!("../assets/icons/sparkles.svg");
 pub const PREVIEW: ImageSource<'static> = egui::include_image!("../assets/icons/picture-in-picture.svg");
+pub const ARROW_DOWN: ImageSource<'static> = egui::include_image!("../assets/icons/arrow-down.svg");
+pub const ARROW_UP: ImageSource<'static> = egui::include_image!("../assets/icons/arrow-up.svg");
+pub const ARROW_LEFT: ImageSource<'static> = egui::include_image!("../assets/icons/arrow-left.svg");
+pub const ARROW_RIGHT: ImageSource<'static> = egui::include_image!("../assets/icons/arrow-right.svg");
 pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {
     Image::new(src).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(ui.visuals().text_color())
 }
