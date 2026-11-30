@@ -98,4 +98,4 @@ packaging/           Flatpak-манифест, .desktop, metainfo, иконка,
 
 ## Благодарности
 
-Иконки интерфейса — [line-md](https://github.com/cyberalien/line-md) (Material Line Icons), автор Vjacheslav Trushkin, лицензия MIT.
+Иконки интерфейса — [Tabler Icons](https://github.com/tabler/tabler-icons), автор Paweł Kuna, лицензия MIT.

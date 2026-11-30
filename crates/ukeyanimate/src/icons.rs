@@ -1,28 +1,29 @@
-//! Иконки line-md — Vjacheslav Trushkin, MIT (https://github.com/cyberalien/line-md).
-//! Анимации SMIL убраны (финальный кадр), цвет белый — тонируется через `tint`.
+//! Иконки Tabler Icons — Paweł Kuna, MIT (https://github.com/tabler/tabler-icons).
+//! Цвет обводки белый — тонируется через `tint`.
 
 use egui::{Image, ImageSource, Response, Ui};
 
-pub const FIRST: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-double-left.svg");
-pub const PREV: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-left.svg");
-pub const NEXT: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-right.svg");
-pub const LAST: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-double-right.svg");
-pub const PLAY: ImageSource<'static> = egui::include_image!("../assets/icons/play.svg");
-pub const PAUSE: ImageSource<'static> = egui::include_image!("../assets/icons/pause.svg");
-pub const PLUS: ImageSource<'static> = egui::include_image!("../assets/icons/plus.svg");
-pub const TRASH: ImageSource<'static> = egui::include_image!("../assets/icons/trash.svg");
-pub const DUPLICATE: ImageSource<'static> = egui::include_image!("../assets/icons/clipboard-plus.svg");
-pub const IMAGE: ImageSource<'static> = egui::include_image!("../assets/icons/image.svg");
-pub const FOLDER: ImageSource<'static> = egui::include_image!("../assets/icons/folder.svg");
-pub const EYE: ImageSource<'static> = egui::include_image!("../assets/icons/watch.svg");
-pub const EYE_OFF: ImageSource<'static> = egui::include_image!("../assets/icons/watch-off.svg");
-pub const ONION: ImageSource<'static> = egui::include_image!("../assets/icons/image-twotone.svg");
-pub const KEY: ImageSource<'static> = egui::include_image!("../assets/icons/plus-circle.svg");
+pub const FIRST: ImageSource<'static> = egui::include_image!("../assets/icons/player-skip-back.svg");
+pub const PREV: ImageSource<'static> = egui::include_image!("../assets/icons/player-track-prev.svg");
+pub const PLAY: ImageSource<'static> = egui::include_image!("../assets/icons/player-play.svg");
+pub const PAUSE: ImageSource<'static> = egui::include_image!("../assets/icons/player-pause.svg");
+pub const NEXT: ImageSource<'static> = egui::include_image!("../assets/icons/player-track-next.svg");
+pub const LAST: ImageSource<'static> = egui::include_image!("../assets/icons/player-skip-forward.svg");
+pub const CHEVRON_RIGHT: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-right.svg");
 pub const CHEVRON_DOWN: ImageSource<'static> = egui::include_image!("../assets/icons/chevron-down.svg");
+pub const LOOP: ImageSource<'static> = egui::include_image!("../assets/icons/repeat.svg");
+pub const EYE: ImageSource<'static> = egui::include_image!("../assets/icons/eye.svg");
+pub const EYE_OFF: ImageSource<'static> = egui::include_image!("../assets/icons/eye-off.svg");
 pub const LOCK: ImageSource<'static> = egui::include_image!("../assets/icons/lock.svg");
 pub const LOCK_OPEN: ImageSource<'static> = egui::include_image!("../assets/icons/lock-open.svg");
-pub const LOOP: ImageSource<'static> = egui::include_image!("../assets/icons/loop.svg");
-pub const HOME: ImageSource<'static> = egui::include_image!("../assets/icons/home.svg");
+pub const FOLDER: ImageSource<'static> = egui::include_image!("../assets/icons/folder.svg");
+pub const IMAGE: ImageSource<'static> = egui::include_image!("../assets/icons/photo.svg");
+pub const TRASH: ImageSource<'static> = egui::include_image!("../assets/icons/trash.svg");
+pub const DUPLICATE: ImageSource<'static> = egui::include_image!("../assets/icons/copy-plus.svg");
+pub const PLUS: ImageSource<'static> = egui::include_image!("../assets/icons/plus.svg");
+pub const HOME: ImageSource<'static> = egui::include_image!("../assets/icons/focus-centered.svg");
+pub const ONION: ImageSource<'static> = egui::include_image!("../assets/icons/layers-subtract.svg");
+pub const KEY: ImageSource<'static> = egui::include_image!("../assets/icons/keyframe.svg");
 
 pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {
     Image::new(src).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(ui.visuals().text_color())

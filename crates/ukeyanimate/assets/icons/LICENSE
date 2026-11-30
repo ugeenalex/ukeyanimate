@@ -1,12 +1,11 @@
-Icons: line-md (Material Line Icons) v3.0.5
-https://github.com/cyberalien/line-md
-Author: Vjacheslav Trushkin
-Modified: SMIL animations removed (final frame kept), color set to white.
-lock.svg / lock-open.svg / loop.svg are drawn for UKeyAnimate in the same style (not part of line-md).
+Icons: Tabler Icons 3.54.0
+https://github.com/tabler/tabler-icons
+Author: Paweł Kuna
+Modified: stroke color set to white (tinted at runtime).
 
 MIT License
 
-Copyright (c) Vjacheslav Trushkin
+Copyright (c) Paweł Kuna
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

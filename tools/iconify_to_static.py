@@ -1,5 +1,5 @@
-# Конвертер иконок Iconify (анимированные SMIL) в статичные SVG.
-# Использование: npm pack @iconify-json/line-md && tar xzf *.tgz && python3 iconify_to_static.py <out_dir> <icon>...
+# Конвертер иконок Iconify в статичные SVG (SMIL-анимации, если есть, сводятся к финальному кадру).
+# Использование: npm pack @iconify-json/tabler && tar xzf *.tgz && python3 iconify_to_static.py <out_dir> <icon>...
 import json, re, sys, xml.etree.ElementTree as ET
 d = json.load(open('package/icons.json'))
 names = sys.argv[2:]

@@ -16,7 +16,7 @@ pub fn section<R>(ui: &mut Ui, id: &str, title: &str, add: impl FnOnce(&mut Ui) 
         state.toggle(ui);
     }
     let painter = ui.painter_at(rect);
-    let src = if open { icons::CHEVRON_DOWN } else { icons::NEXT };
+    let src = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
     let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(10.0, 0.0), egui::vec2(14.0, 14.0));
     egui::Image::new(src).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
     let galley = painter.layout_no_wrap(title.to_owned(), egui::FontId::proportional(14.5), theme::TEXT);
