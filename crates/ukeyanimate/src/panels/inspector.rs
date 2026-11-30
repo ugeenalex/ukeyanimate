@@ -37,6 +37,10 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &TextureCache) -> Option<I
     };
 
     ui.heading("Часть");
+    let n = doc.selection.len();
+    if n > 1 {
+        ui.label(egui::RichText::new(format!("Выделено частей: {n}. Правки трансформации применяются ко всем как приращение")).small().weak());
+    }
     let mut name = doc.project.rig.parts[id].name.clone();
     let r = ui.text_edit_singleline(&mut name);
     track(doc, &r);
@@ -122,7 +126,10 @@ fn transform_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
 
     if changed {
         t.rot = deg.to_radians();
+        let before = doc.local_of(id);
         doc.write_local(id, t);
+        // остальным выделенным — то же приращение
+        doc.apply_delta_to_others(id, &before, &t);
     }
 
     // pivot — общий для всех состояний, не анимируется

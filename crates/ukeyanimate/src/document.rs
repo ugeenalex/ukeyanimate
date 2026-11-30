@@ -4,7 +4,9 @@ use anyhow::Result;
 use glam::Vec2;
 use ukey_core::export::{export_state, ExportArea, ExportOptions, SpriteLib};
 use ukey_core::project::resolve;
-use ukey_core::{History, PartId, Project, State, Transform};
+use std::collections::BTreeSet;
+
+use ukey_core::{History, KeyCopy, PartId, Project, State, Transform};
 
 use crate::textures::used_sprites;
 
@@ -20,7 +22,16 @@ pub struct Document {
     /// Растёт при любом изменении модели; по нему UI решает, когда чистить кэши.
     pub revision: u64,
 
+    /// Основная (активная) часть: её показывает инспектор и рамка трансформации.
     pub selected: Option<PartId>,
+    /// Все выделенные части, включая основную. Менять через `select_*`.
+    pub selection: Vec<PartId>,
+    /// Опорная часть для выделения диапазона с Shift.
+    anchor: Option<PartId>,
+    /// Выделенные ключи (часть, кадр) в текущем состоянии.
+    pub key_selection: BTreeSet<(PartId, u32)>,
+    /// Буфер ключей: (часть, кадр относительно первого, данные).
+    clipboard: Vec<(PartId, u32, KeyCopy)>,
     /// `None` — эталон (базовая поза), `Some(i)` — состояние.
     pub state: Option<usize>,
     pub frame: u32,
@@ -39,6 +50,10 @@ impl Default for Document {
             history: History::default(),
             revision: 0,
             selected: None,
+            selection: Vec::new(),
+            anchor: None,
+            key_selection: BTreeSet::new(),
+            clipboard: Vec::new(),
             state: None,
             frame: 0,
             playing: false,
@@ -104,9 +119,11 @@ impl Document {
         self.dirty = true;
         self.revision += 1;
         let rig = &self.project.rig;
+        self.selection.retain(|id| rig.parts.contains_key(*id));
         if self.selected.is_some_and(|id| !rig.parts.contains_key(id)) {
-            self.selected = None;
+            self.selected = self.selection.last().copied();
         }
+        self.key_selection.clear();
         if self.state.is_some_and(|s| s >= rig.states.len()) {
             self.state = rig.states.len().checked_sub(1);
         }
@@ -176,7 +193,7 @@ impl Document {
             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let key = self.sprite_key(path);
             let id = self.project.rig.add_part(name, Some(key), Vec2::new(w as f32, h as f32) * 0.5, parent);
-            self.selected = Some(id);
+            self.select_only(Some(id));
             added += 1;
         }
         added
@@ -193,23 +210,182 @@ impl Document {
     pub fn add_group(&mut self) {
         self.checkpoint();
         let id = self.project.rig.add_part("Группа", None, Vec2::ZERO, self.selected);
-        self.selected = Some(id);
+        self.select_only(Some(id));
     }
 
     pub fn delete_selected(&mut self) {
-        if let Some(id) = self.selected.take() {
-            self.checkpoint();
+        let roots = self.selected_roots();
+        if roots.is_empty() {
+            return;
+        }
+        self.checkpoint();
+        for id in roots {
             self.project.rig.remove_part(id);
+        }
+        self.select_only(None);
+    }
+
+    // ---------- выделение ----------
+
+    pub fn is_selected(&self, id: PartId) -> bool {
+        self.selection.contains(&id)
+    }
+
+    pub fn select_only(&mut self, id: Option<PartId>) {
+        self.selected = id;
+        self.anchor = id;
+        self.selection = id.into_iter().collect();
+    }
+
+    /// Клик по части: без модификаторов — только она; Ctrl — добавить/убрать;
+    /// Shift — диапазон от опорной части в порядке дерева слоёв.
+    pub fn select_click(&mut self, id: PartId, shift: bool, ctrl: bool) {
+        if ctrl {
+            if let Some(i) = self.selection.iter().position(|s| *s == id) {
+                self.selection.remove(i);
+                self.selected = self.selection.last().copied();
+            } else {
+                self.selection.push(id);
+                self.selected = Some(id);
+            }
+            self.anchor = Some(id);
+        } else if let (true, Some(anchor)) = (shift, self.anchor.filter(|a| self.project.rig.parts.contains_key(*a))) {
+            let order: Vec<PartId> = self.project.rig.walk_tree().into_iter().map(|(p, _)| p).collect();
+            let (a, b) = (order.iter().position(|p| *p == anchor), order.iter().position(|p| *p == id));
+            if let (Some(a), Some(b)) = (a, b) {
+                let (lo, hi) = (a.min(b), a.max(b));
+                self.selection = order[lo..=hi].to_vec();
+                self.selected = Some(id);
+            }
+        } else {
+            self.select_only(Some(id));
         }
     }
 
-    pub fn reparent(&mut self, id: PartId, parent: Option<PartId>) {
-        if self.project.rig.parts.get(id).is_none_or(|p| p.parent == parent) {
+    /// Выделенные части без тех, чей предок тоже выделен (иначе их сдвинет дважды).
+    pub fn selected_roots(&self) -> Vec<PartId> {
+        let rig = &self.project.rig;
+        self.selection
+            .iter()
+            .copied()
+            .filter(|id| rig.parts.contains_key(*id))
+            .filter(|id| {
+                let mut cur = rig.parts[*id].parent;
+                while let Some(p) = cur {
+                    if self.selection.contains(&p) {
+                        return false;
+                    }
+                    cur = rig.parts.get(p).and_then(|x| x.parent);
+                }
+                true
+            })
+            .collect()
+    }
+
+    // ---------- ключи: выделение и буфер ----------
+
+    /// Ключи для операции: выделенные в таймлайне или (если их нет) ключи выделенных частей на текущем кадре.
+    fn target_keys(&self) -> Vec<(PartId, u32)> {
+        let Some(st) = self.current_state() else { return Vec::new() };
+        if !self.key_selection.is_empty() {
+            return self.key_selection.iter().copied().filter(|(p, f)| st.tracks.get(*p).is_some_and(|t| t.has_key(*f))).collect();
+        }
+        self.selection.iter().filter(|p| st.tracks.get(**p).is_some_and(|t| t.has_key(self.frame))).map(|p| (*p, self.frame)).collect()
+    }
+
+    pub fn has_key_clipboard(&self) -> bool {
+        !self.clipboard.is_empty()
+    }
+
+    pub fn copy_keys(&mut self) -> usize {
+        let keys = self.target_keys();
+        let Some(st) = self.current_state() else { return 0 };
+        let Some(base) = keys.iter().map(|k| k.1).min() else { return 0 };
+        self.clipboard = keys.iter().filter_map(|(p, f)| st.tracks.get(*p)?.copy_key(*f).map(|k| (*p, f - base, k))).collect();
+        self.clipboard.len()
+    }
+
+    pub fn delete_keys(&mut self) -> usize {
+        let keys = self.target_keys();
+        let Some(si) = self.state.filter(|_| !keys.is_empty()) else { return 0 };
+        self.checkpoint();
+        for (p, f) in &keys {
+            self.project.rig.states[si].tracks_mut(*p).remove_key(*f);
+        }
+        self.key_selection.clear();
+        keys.len()
+    }
+
+    /// Вставка на кадр бегунка. Если в буфере одна часть, а выделена другая — ключи идут в неё.
+    pub fn paste_keys(&mut self) -> usize {
+        let Some(si) = self.state.filter(|_| !self.clipboard.is_empty()) else { return 0 };
+        let mut parts: Vec<PartId> = self.clipboard.iter().map(|c| c.0).collect();
+        parts.dedup();
+        let remap = match (parts.as_slice(), self.selection.as_slice()) {
+            ([from], [to]) if from != to => Some(*to),
+            _ => None,
+        };
+        self.checkpoint();
+        let frame = self.frame;
+        let clip = self.clipboard.clone();
+        self.key_selection.clear();
+        let mut n = 0;
+        for (p, rel, k) in clip {
+            let p = remap.unwrap_or(p);
+            if !self.project.rig.parts.contains_key(p) {
+                continue;
+            }
+            let st = &mut self.project.rig.states[si];
+            st.tracks_mut(p).paste_key(frame + rel, &k);
+            st.length = st.length.max(frame + rel + 1);
+            self.key_selection.insert((p, frame + rel));
+            n += 1;
+        }
+        n
+    }
+
+    /// Сдвиг выделенных ключей на `delta` кадров (вызывать после checkpoint).
+    pub fn shift_selected_keys(&mut self, delta: i64) {
+        let Some(si) = self.state else { return };
+        let keys: Vec<(PartId, u32)> = self.key_selection.iter().copied().collect();
+        let min = keys.iter().map(|k| k.1).min().unwrap_or(0) as i64;
+        let delta = delta.max(-min);
+        if delta == 0 {
             return;
         }
+        let st = &mut self.project.rig.states[si];
+        // сначала снимаем все, потом ставим — иначе ключи затрут друг друга
+        let lifted: Vec<(PartId, u32, KeyCopy)> = keys
+            .iter()
+            .filter_map(|(p, f)| {
+                let k = st.tracks.get(*p)?.copy_key(*f)?;
+                Some((*p, *f, k))
+            })
+            .collect();
+        for (p, f, _) in &lifted {
+            st.tracks_mut(*p).remove_key(*f);
+        }
+        self.key_selection.clear();
+        for (p, f, k) in lifted {
+            let to = (f as i64 + delta) as u32;
+            st.tracks_mut(p).paste_key(to, &k);
+            st.length = st.length.max(to + 1);
+            self.key_selection.insert((p, to));
+        }
+    }
+
+    /// Перепривязка нескольких частей одним шагом истории.
+    pub fn reparent_many(&mut self, ids: &[PartId], parent: Option<PartId>) {
         // снапшот до попытки: reparent может отказать (цикл), тогда история не засоряется
         let snapshot = self.project.rig.clone();
-        if self.project.rig.reparent(id, parent, None) {
+        let mut changed = false;
+        for &id in ids {
+            if Some(id) == parent || self.project.rig.parts.get(id).is_none_or(|p| p.parent == parent) {
+                continue;
+            }
+            changed |= self.project.rig.reparent(id, parent, None);
+        }
+        if changed {
             self.history.checkpoint(&snapshot);
             self.dirty = true;
             self.revision += 1;
@@ -237,6 +413,24 @@ impl Document {
                 let base = self.project.rig.parts[id].visible;
                 self.project.rig.states[si].override_mut(id).visible = (visible != base).then_some(visible);
             }
+        }
+    }
+
+    /// Переносит изменение основной части (`before` → `after`) на остальные выделенные корни.
+    pub fn apply_delta_to_others(&mut self, primary: PartId, before: &Transform, after: &Transform) {
+        let safe = |v: f32| if v.abs() < f32::EPSILON { f32::EPSILON } else { v };
+        let dpos = after.pos - before.pos;
+        let drot = after.rot - before.rot;
+        let kscale = Vec2::new(after.scale.x / safe(before.scale.x), after.scale.y / safe(before.scale.y));
+        for id in self.selected_roots() {
+            if id == primary {
+                continue;
+            }
+            let mut t = self.local_of(id);
+            t.pos += dpos;
+            t.rot += drot;
+            t.scale *= kscale;
+            self.write_local(id, t);
         }
     }
 

@@ -16,6 +16,10 @@ const SC_REDO2: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key
 const SC_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const SC_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SC_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
+const SC_RULERS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
+const SC_GUIDES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Semicolon);
+const SC_SNAP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Semicolon);
+const SC_SELECT_ALL: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::A);
 
 const SIDE_W: f32 = 260.0;
 
@@ -197,10 +201,53 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&SC_NEW)) {
             self.request(After::New);
         }
+        let vs = &mut self.viewport.settings;
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_RULERS)) {
+            vs.rulers = !vs.rulers;
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_SNAP)) {
+            vs.snap = !vs.snap;
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_GUIDES)) {
+            vs.guides = !vs.guides;
+        }
 
-        // одиночные клавиши — только когда не печатаем в поле ввода
+        // одиночные клавиши и буфер — только когда не печатаем в поле ввода
         if ctx.egui_wants_keyboard_input() {
             return;
+        }
+        // Ctrl+C/X/V приходят событиями Copy/Cut/Paste, а не нажатиями клавиш
+        let (copy, cut, paste) = ctx.input(|i| {
+            i.events.iter().fold((false, false, false), |(c, x, v), e| match e {
+                egui::Event::Copy => (true, x, v),
+                egui::Event::Cut => (c, true, v),
+                egui::Event::Paste(_) | egui::Event::PasteImage(_) => (c, x, true),
+                _ => (c, x, v),
+            })
+        });
+        if copy || cut {
+            let n = self.doc.copy_keys();
+            if n > 0 {
+                // Вставка (Ctrl+V) приходит, только если в системном буфере что-то есть
+                ctx.copy_text(format!("UKeyAnimate: ключей {n}"));
+                if cut {
+                    self.doc.delete_keys();
+                }
+                self.info(format!("Скопировано ключей: {n}"));
+            }
+        }
+        if paste {
+            let n = self.doc.paste_keys();
+            if n > 0 {
+                self.info(format!("Вставлено ключей: {n} на кадр {}", self.doc.frame));
+            }
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_SELECT_ALL)) {
+            let all: Vec<_> = self.doc.project.rig.walk_tree().into_iter().map(|(p, _)| p).collect();
+            self.doc.select_only(None);
+            for id in all {
+                self.doc.select_click(id, false, true);
+            }
         }
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none());
         if pressed(Key::Enter) {
@@ -223,7 +270,7 @@ impl App {
         }
         if pressed(Key::Delete) {
             // в состоянии Del удаляет ключ на текущем кадре, иначе — часть
-            if self.doc.state.is_none() || !timeline::delete_key(&mut self.doc) {
+            if self.doc.state.is_none() || self.doc.delete_keys() == 0 {
                 self.doc.delete_selected();
             }
         }
@@ -231,7 +278,8 @@ impl App {
             self.onion.enabled = !self.onion.enabled;
         }
         if pressed(Key::Escape) {
-            self.doc.selected = None;
+            self.doc.select_only(None);
+            self.doc.key_selection.clear();
         }
     }
 
@@ -283,8 +331,28 @@ impl App {
                     self.doc.redo();
                 }
                 ui.separator();
+                let has_keys = self.doc.state.is_some();
+                if ui.add_enabled(has_keys, egui::Button::new("Копировать ключи   Ctrl+C")).clicked() {
+                    let n = self.doc.copy_keys();
+                    self.info(format!("Скопировано ключей: {n}"));
+                }
+                if ui.add_enabled(has_keys, egui::Button::new("Вырезать ключи   Ctrl+X")).clicked() && self.doc.copy_keys() > 0 {
+                    self.doc.delete_keys();
+                }
+                if ui.add_enabled(has_keys && self.doc.has_key_clipboard(), egui::Button::new("Вставить ключи на бегунок   Ctrl+V")).clicked() {
+                    self.doc.paste_keys();
+                }
+                ui.separator();
+                if ui.button("Выделить все слои   Ctrl+A").clicked() {
+                    let all: Vec<_> = self.doc.project.rig.walk_tree().into_iter().map(|(p, _)| p).collect();
+                    self.doc.select_only(None);
+                    for id in all {
+                        self.doc.select_click(id, false, true);
+                    }
+                }
                 if ui.button("Снять выделение   Esc").on_hover_text("Покажет настройки проекта и холста").clicked() {
-                    self.doc.selected = None;
+                    self.doc.select_only(None);
+                    self.doc.key_selection.clear();
                 }
             });
             ui.menu_button("Вид", |ui| {
@@ -292,6 +360,16 @@ impl App {
                     self.viewport.reset_camera();
                 }
                 ui.checkbox(&mut self.onion.enabled, "Onion skin   O");
+                ui.separator();
+                let s = &mut self.viewport.settings;
+                ui.checkbox(&mut s.rulers, "Линейки   Ctrl+R");
+                ui.checkbox(&mut s.guides, "Направляющие   Ctrl+;");
+                ui.checkbox(&mut s.lock_guides, "Закрепить направляющие");
+                ui.checkbox(&mut s.snap, "Привязка   Ctrl+Shift+;").on_hover_text("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки");
+                if ui.button("Удалить все направляющие").clicked() {
+                    self.doc.project.guides = Default::default();
+                    self.doc.dirty = true;
+                }
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -2,6 +2,7 @@ use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke};
 use glam::{Affine2, Vec2};
 use ukey_core::{DrawItem, PartId, Transform};
 
+use super::guides::{self, GuideDrag, SnapTargets, ViewSettings};
 use crate::document::Document;
 use crate::textures::TextureCache;
 use crate::util::{tint, to_glam};
@@ -33,13 +34,23 @@ enum Grab {
     Pivot,
 }
 
-struct Gesture {
+/// Исходное состояние одной части в жесте.
+struct Target {
     part: PartId,
-    grab: Grab,
     start: Transform,
     parent_inv: Affine2,
+}
+
+struct Gesture {
+    grab: Grab,
+    /// Основная часть — по ней считаются поворот и масштаб.
+    primary: Target,
     pivot_world: Vec2,
     ptr_start: Vec2,
+    /// Все двигаемые части (корни выделения).
+    targets: Vec<Target>,
+    /// Точки основной части в мире на старте (углы, центр, pivot) — для привязки.
+    snap_points: Vec<Vec2>,
 }
 
 pub struct Viewport {
@@ -47,15 +58,17 @@ pub struct Viewport {
     pan: Vec2,
     zoom: f32,
     gesture: Option<Gesture>,
+    guide_drag: Option<GuideDrag>,
+    pub settings: ViewSettings,
 }
 
 impl Default for Viewport {
     fn default() -> Self {
-        Self { pan: Vec2::new(0.0, 80.0), zoom: 1.0, gesture: None }
+        Self { pan: Vec2::new(0.0, 80.0), zoom: 1.0, gesture: None, guide_drag: None, settings: ViewSettings::default() }
     }
 }
 
-/// Рамка выбранной части на экране.
+/// Рамка части на экране.
 struct Frame {
     part: PartId,
     /// Экран ← пиксели изображения.
@@ -67,6 +80,10 @@ struct Frame {
 impl Frame {
     fn img_to_screen(&self, p: Vec2) -> Pos2 {
         to_pos(self.m.transform_point2(p))
+    }
+
+    fn corners(&self) -> [Vec2; 4] {
+        [Vec2::ZERO, Vec2::new(self.size.x, 0.0), self.size, Vec2::new(0.0, self.size.y)]
     }
 
     /// Ручки масштаба: (точка в пикселях изображения, ось X, ось Y).
@@ -97,8 +114,7 @@ impl Frame {
             }
         }
         let inside = self.contains(p);
-        let corners = [Vec2::ZERO, Vec2::new(self.size.x, 0.0), self.size, Vec2::new(0.0, self.size.y)];
-        if !inside && corners.iter().any(|c| (self.img_to_screen(*c) - p).length() <= ROTATE_ZONE) {
+        if !inside && self.corners().iter().any(|c| (self.img_to_screen(*c) - p).length() <= ROTATE_ZONE) {
             return Some(Grab::Rotate);
         }
         inside.then_some(Grab::Move)
@@ -123,7 +139,9 @@ fn cursor_for(g: Grab) -> CursorIcon {
 
 impl Viewport {
     pub fn reset_camera(&mut self) {
-        *self = Self::default();
+        let d = Self::default();
+        self.pan = d.pan;
+        self.zoom = d.zoom;
     }
 
     fn view(&self, rect: Rect) -> Affine2 {
@@ -170,25 +188,45 @@ impl Viewport {
         let items = rig.evaluate(state, doc.frame as f32);
         draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Color32::WHITE);
 
-        let frame = self.selection_frame(doc, tex, &ctx, view);
+        // остальные выделенные — тонкой рамкой, основная — с ручками
+        for id in doc.selection.clone() {
+            if Some(id) != doc.selected {
+                if let Some(f) = part_frame(doc, tex, &ctx, view, id) {
+                    let pts = f.corners().map(|p| f.img_to_screen(p));
+                    painter.add(Shape::closed_line(pts.to_vec(), Stroke::new(1.0, ACCENT.gamma_multiply(0.7))));
+                }
+            }
+        }
+        let frame = doc.selected.and_then(|id| part_frame(doc, tex, &ctx, view, id));
         if let Some(f) = &frame {
             draw_gizmo(&painter, f);
         }
 
-        self.handle_edit(ui, &resp, doc, tex, view, frame.as_ref());
+        if self.settings.guides {
+            guides::draw_guides(&painter, rect, &doc.project.guides, view, self.guide_drag);
+        }
+
+        let guide_busy = self.handle_guides(ui, &resp, doc, rect, view);
+        if !guide_busy {
+            self.handle_edit(ui, &resp, doc, tex, view, frame.as_ref());
+        }
+
+        if self.settings.rulers {
+            guides::draw_rulers(&painter, rect, view, self.zoom, resp.hover_pos());
+        }
 
         // кнопка сброса камеры в углу вьюпорта
-        let btn = Rect::from_min_size(rect.right_top() + egui::vec2(-34.0, 6.0), egui::vec2(28.0, 26.0));
+        let btn = Rect::from_min_size(rect.right_top() + egui::vec2(-34.0, guides::RULER + 6.0), egui::vec2(28.0, 26.0));
         let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text("Сбросить камеру");
         if home.clicked() {
             self.reset_camera();
         }
 
         painter.text(
-            rect.left_bottom() + egui::vec2(8.0, -8.0),
+            rect.left_bottom() + egui::vec2(guides::RULER + 8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
             format!(
-                "{:.0}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение (Ctrl — 15°) · точка — центр вращения · СКМ/Пробел — камера",
+                "{:.0}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки",
                 self.zoom * 100.0
             ),
             egui::FontId::proportional(12.0),
@@ -196,13 +234,43 @@ impl Viewport {
         );
     }
 
-    fn selection_frame(&self, doc: &Document, tex: &mut TextureCache, ctx: &egui::Context, view: Affine2) -> Option<Frame> {
-        let rig = &doc.project.rig;
-        let id = doc.selected.filter(|id| rig.parts.contains_key(*id))?;
-        let state = doc.current_state();
-        let world = rig.world(id, state, doc.frame as f32);
-        let size = rig.sprite_of(id, state).and_then(|k| tex.size(ctx, doc.dir(), k)).unwrap_or(Vec2::ZERO);
-        Some(Frame { part: id, m: view * world, size, pivot: rig.parts[id].pivot })
+    /// Создание и перетаскивание направляющих. `true`, если жест занят направляющей.
+    fn handle_guides(&mut self, ui: &egui::Ui, resp: &egui::Response, doc: &mut Document, rect: Rect, view: Affine2) -> bool {
+        let inv = view.inverse();
+        let to_world = |p: Pos2| inv.transform_point2(Vec2::new(p.x, p.y));
+        let space = ui.input(|i| i.key_down(egui::Key::Space));
+
+        if self.guide_drag.is_none() && self.gesture.is_none() && !space {
+            if let Some(p) = resp.hover_pos() {
+                if let Some((axis, _)) = guides::hit(rect, p, &doc.project.guides, view, &self.settings) {
+                    ui.ctx().set_cursor_icon(guides::cursor(axis));
+                }
+            }
+        }
+
+        if resp.drag_started_by(egui::PointerButton::Primary) && !space {
+            let origin = ui.input(|i| i.pointer.press_origin());
+            if let Some(p) = origin {
+                if let Some((axis, index)) = guides::hit(rect, p, &doc.project.guides, view, &self.settings) {
+                    self.settings.guides = true;
+                    self.guide_drag = Some(guides::begin(&mut doc.project.guides, axis, index, to_world(p)));
+                    doc.dirty = true;
+                }
+            }
+        }
+
+        let Some(d) = self.guide_drag else { return false };
+        ui.ctx().set_cursor_icon(guides::cursor(d.axis));
+        let latest = ui.input(|i| i.pointer.latest_pos());
+        if let Some(p) = latest {
+            let ctrl = ui.input(|i| i.modifiers.ctrl);
+            guides::update(&mut doc.project.guides, d, to_world(p), ctrl);
+        }
+        if resp.drag_stopped() {
+            guides::finish(&mut doc.project.guides, d, rect, latest);
+            self.guide_drag = None;
+        }
+        true
     }
 
     fn handle_camera(&mut self, ui: &egui::Ui, resp: &egui::Response, rect: Rect) {
@@ -227,6 +295,7 @@ impl Viewport {
 
     fn handle_edit(&mut self, ui: &egui::Ui, resp: &egui::Response, doc: &mut Document, tex: &mut TextureCache, view: Affine2, frame: Option<&Frame>) {
         let space = ui.input(|i| i.key_down(egui::Key::Space));
+        let mods = ui.input(|i| i.modifiers);
         let inv_view = view.inverse();
         let ptr_world = |p: Pos2| inv_view.transform_point2(Vec2::new(p.x, p.y));
 
@@ -241,9 +310,15 @@ impl Viewport {
 
         if resp.clicked() && !space {
             if let Some(p) = resp.interact_pointer_pos() {
-                // клик по ручке выбранной части не сбрасывает выделение
-                if frame.and_then(|f| f.hit(p)).is_none_or(|g| g == Grab::Move) {
-                    doc.selected = pick(doc, tex, ui.ctx(), ptr_world(p));
+                // клик по ручке основной части не меняет выделение
+                if frame.and_then(|f| f.hit(p)).is_none_or(|g| g == Grab::Move) || mods.shift || mods.command {
+                    match pick(doc, tex, ui.ctx(), ptr_world(p)) {
+                        // во вьюпорте и Shift, и Ctrl добавляют/убирают часть
+                        Some(id) if mods.shift || mods.command => doc.select_click(id, false, true),
+                        Some(id) => doc.select_only(Some(id)),
+                        None if !(mods.shift || mods.command) => doc.select_only(None),
+                        None => {}
+                    }
                 }
             }
         }
@@ -252,29 +327,7 @@ impl Viewport {
             // точка нажатия, а не позиция после порога начала драга — иначе часть «отстаёт» от курсора
             let origin = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
             if let Some(p) = origin {
-                let w = ptr_world(p);
-                // ручки выбранной части важнее того, что под курсором
-                let target = match frame.and_then(|f| f.hit(p).map(|g| (f.part, g))) {
-                    Some(hit) => Some(hit),
-                    None => pick(doc, tex, ui.ctx(), w).map(|id| (id, Grab::Move)),
-                };
-                if let Some((id, grab)) = target {
-                    let grab = if grab == Grab::Move && ui.input(|i| i.modifiers.shift) { Grab::Rotate } else { grab };
-                    doc.selected = Some(id);
-                    doc.checkpoint();
-                    let rig = &doc.project.rig;
-                    let state = doc.current_state();
-                    let f = doc.frame as f32;
-                    let world = rig.world(id, state, f);
-                    self.gesture = Some(Gesture {
-                        part: id,
-                        grab,
-                        start: rig.local(id, state, f),
-                        parent_inv: rig.parent_world(id, state, f).inverse(),
-                        pivot_world: world.transform_point2(rig.parts[id].pivot),
-                        ptr_start: w,
-                    });
-                }
+                self.begin_gesture(doc, tex, ui.ctx(), frame, p, ptr_world(p), mods.shift);
             }
         }
 
@@ -282,8 +335,10 @@ impl Viewport {
             ui.ctx().set_cursor_icon(cursor_for(g.grab));
             if resp.dragged_by(egui::PointerButton::Primary) {
                 if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
-                    let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.ctrl));
-                    apply_gesture(doc, g, ptr_world(p), shift, ctrl);
+                    let c = doc.project.canvas;
+                    let snap = (self.settings.snap && !mods.alt)
+                        .then(|| SnapTargets::new(&doc.project.guides, c.world_min(), c.size(), self.zoom, self.settings.guides));
+                    apply_gesture(doc, g, ptr_world(p), mods.shift, mods.ctrl, snap.as_ref());
                 }
             }
             if resp.drag_stopped() {
@@ -291,26 +346,97 @@ impl Viewport {
             }
         }
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn begin_gesture(&mut self, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, frame: Option<&Frame>, p: Pos2, w: Vec2, shift: bool) {
+        // ручки основной части важнее того, что под курсором
+        let (id, grab) = match frame.and_then(|f| f.hit(p).map(|g| (f.part, g))) {
+            Some(hit) => hit,
+            None => match pick(doc, tex, ctx, w) {
+                Some(id) => (id, Grab::Move),
+                None => return,
+            },
+        };
+        let grab = if grab == Grab::Move && shift { Grab::Rotate } else { grab };
+        // тянем невыделенную часть — выделяем только её
+        if !doc.is_selected(id) {
+            doc.select_only(Some(id));
+        }
+        doc.selected = Some(id);
+        doc.checkpoint();
+
+        let rig = &doc.project.rig;
+        let state = doc.current_state();
+        let f = doc.frame as f32;
+        let target = |part: PartId| Target { part, start: rig.local(part, state, f), parent_inv: rig.parent_world(part, state, f).inverse() };
+
+        let world = rig.world(id, state, f);
+        let pivot_img = rig.parts[id].pivot;
+        let size = rig.sprite_of(id, state).and_then(|k| tex.size(ctx, doc.dir(), k)).unwrap_or(Vec2::ZERO);
+        let mut snap_points: Vec<Vec2> = [Vec2::ZERO, Vec2::new(size.x, 0.0), size, Vec2::new(0.0, size.y), size * 0.5]
+            .into_iter()
+            .filter(|_| size != Vec2::ZERO)
+            .map(|c| world.transform_point2(c))
+            .collect();
+        snap_points.push(world.transform_point2(pivot_img));
+
+        let targets = if grab == Grab::Pivot { Vec::new() } else { doc.selected_roots().into_iter().map(target).collect() };
+        self.gesture = Some(Gesture {
+            grab,
+            primary: target(id),
+            pivot_world: world.transform_point2(pivot_img),
+            ptr_start: w,
+            targets,
+            snap_points,
+        });
+    }
 }
 
-fn apply_gesture(doc: &mut Document, g: &Gesture, w: Vec2, shift: bool, ctrl: bool) {
-    let mut t = g.start;
+fn part_frame(doc: &Document, tex: &mut TextureCache, ctx: &egui::Context, view: Affine2, id: PartId) -> Option<Frame> {
+    let rig = &doc.project.rig;
+    if !rig.parts.contains_key(id) {
+        return None;
+    }
+    let state = doc.current_state();
+    let world = rig.world(id, state, doc.frame as f32);
+    let size = rig.sprite_of(id, state).and_then(|k| tex.size(ctx, doc.dir(), k)).unwrap_or(Vec2::ZERO);
+    Some(Frame { part: id, m: view * world, size, pivot: rig.parts[id].pivot })
+}
+
+fn apply_gesture(doc: &mut Document, g: &Gesture, w: Vec2, shift: bool, ctrl: bool, snap: Option<&SnapTargets>) {
+    let p = &g.primary;
     match g.grab {
-        Grab::Move => t.pos = g.start.pos + g.parent_inv.transform_vector2(w - g.ptr_start),
+        Grab::Move => {
+            let mut delta = w - g.ptr_start;
+            if let Some(s) = snap {
+                let moved: Vec<Vec2> = g.snap_points.iter().map(|pt| *pt + delta).collect();
+                delta += s.correction(&moved);
+            }
+            for t in &g.targets {
+                let mut x = t.start;
+                x.pos = t.start.pos + t.parent_inv.transform_vector2(delta);
+                doc.write_local(t.part, x);
+            }
+        }
         Grab::Rotate => {
             let a0 = (g.ptr_start - g.pivot_world).to_angle();
             let a1 = (w - g.pivot_world).to_angle();
             let mut d = a1 - a0;
             if ctrl {
-                let snap = 15f32.to_radians();
-                d = (d / snap).round() * snap;
+                let step = 15f32.to_radians();
+                d = (d / step).round() * step;
             }
-            t.rot = g.start.rot + d;
+            // каждая часть вращается вокруг своего центра
+            for t in &g.targets {
+                let mut x = t.start;
+                x.rot = t.start.rot + d;
+                doc.write_local(t.part, x);
+            }
         }
         Grab::Scale { x, y } => {
-            // курсор в пространстве части до масштаба: R⁻¹·(P⁻¹·w − pos); масштаб вокруг pivot
-            let unrot = Affine2::from_angle(-g.start.rot);
-            let to_local = |p: Vec2| unrot.transform_vector2(g.parent_inv.transform_point2(p) - g.start.pos);
+            // курсор в пространстве основной части до масштаба: R⁻¹·(P⁻¹·w − pos); масштаб вокруг pivot
+            let unrot = Affine2::from_angle(-p.start.rot);
+            let to_local = |q: Vec2| unrot.transform_vector2(p.parent_inv.transform_point2(q) - p.start.pos);
             let (u0, u1) = (to_local(g.ptr_start), to_local(w));
             let ratio = |a: f32, b: f32| if a.abs() < 1e-3 { 1.0 } else { b / a };
             let mut k = Vec2::new(if x { ratio(u0.x, u1.x) } else { 1.0 }, if y { ratio(u0.y, u1.y) } else { 1.0 });
@@ -322,19 +448,22 @@ fn apply_gesture(doc: &mut Document, g: &Gesture, w: Vec2, shift: bool, ctrl: bo
                 };
                 k = Vec2::splat(m);
             }
-            t.scale = g.start.scale * k;
+            for t in &g.targets {
+                let mut s = t.start;
+                s.scale = t.start.scale * k;
+                doc.write_local(t.part, s);
+            }
         }
         Grab::Pivot => {
+            let w = snap.map_or(w, |s| s.snap_point(w));
             // новая точка вращения в пикселях изображения на текущем кадре
             let rig = &doc.project.rig;
-            let world = rig.world(g.part, doc.current_state(), doc.frame as f32);
-            let p = world.inverse().transform_point2(w);
-            let p = if ctrl { p.round() } else { p };
-            doc.set_pivot(g.part, p);
-            return;
+            let world = rig.world(p.part, doc.current_state(), doc.frame as f32);
+            let local = world.inverse().transform_point2(w);
+            let local = if ctrl { local.round() } else { local };
+            doc.set_pivot(p.part, local);
         }
     }
-    doc.write_local(g.part, t);
 }
 
 /// Верхняя часть под курсором (по прямоугольнику спрайта).
@@ -378,7 +507,7 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
 fn draw_gizmo(painter: &egui::Painter, f: &Frame) {
     let stroke = Stroke::new(1.5, ACCENT);
     if f.size != Vec2::ZERO {
-        let pts = [Vec2::ZERO, Vec2::new(f.size.x, 0.0), f.size, Vec2::new(0.0, f.size.y)].map(|p| f.img_to_screen(p));
+        let pts = f.corners().map(|p| f.img_to_screen(p));
         painter.add(Shape::closed_line(pts.to_vec(), stroke));
         for (h, _, _) in f.handles() {
             let c = f.img_to_screen(h);

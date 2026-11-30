@@ -36,6 +36,15 @@ impl Canvas {
     }
 }
 
+/// Направляющие в мировых координатах.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Guides {
+    /// Вертикальные линии: координата X.
+    pub vertical: Vec<f32>,
+    /// Горизонтальные линии: координата Y.
+    pub horizontal: Vec<f32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Project {
     pub version: u32,
@@ -45,6 +54,8 @@ pub struct Project {
     /// `true` — экспорт по холсту, `false` — по границам содержимого.
     #[serde(default = "default_true")]
     pub export_canvas: bool,
+    #[serde(default)]
+    pub guides: Guides,
     pub rig: Rig,
 }
 
@@ -54,7 +65,7 @@ fn default_true() -> bool {
 
 impl Default for Project {
     fn default() -> Self {
-        Self { version: FORMAT_VERSION, fps: 12, canvas: Canvas::default(), export_canvas: true, rig: Rig::default() }
+        Self { version: FORMAT_VERSION, fps: 12, canvas: Canvas::default(), export_canvas: true, guides: Guides::default(), rig: Rig::default() }
     }
 }
 

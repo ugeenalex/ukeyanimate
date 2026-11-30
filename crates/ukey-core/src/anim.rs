@@ -136,6 +136,14 @@ impl<T: Lerp> Track<T> {
     }
 }
 
+/// Копия ключа одной части на одном кадре (по каналам).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeyCopy {
+    pub pos: Option<(Vec2, Easing)>,
+    pub rot: Option<(f32, Easing)>,
+    pub scale: Option<(Vec2, Easing)>,
+}
+
 /// Все анимируемые каналы одной части в одном состоянии.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PartTracks {
@@ -182,6 +190,33 @@ impl PartTracks {
         self.pos.get(frame).or(self.scale.get(frame)).map(|k| k.easing).or(self.rot.get(frame).map(|k| k.easing))
     }
 
+    pub fn has_key(&self, frame: u32) -> bool {
+        self.pos.get(frame).is_some() || self.rot.get(frame).is_some() || self.scale.get(frame).is_some()
+    }
+
+    pub fn copy_key(&self, frame: u32) -> Option<KeyCopy> {
+        let k = KeyCopy {
+            pos: self.pos.get(frame).map(|k| (k.value, k.easing)),
+            rot: self.rot.get(frame).map(|k| (k.value, k.easing)),
+            scale: self.scale.get(frame).map(|k| (k.value, k.easing)),
+        };
+        (k.pos.is_some() || k.rot.is_some() || k.scale.is_some()).then_some(k)
+    }
+
+    /// Вставка заменяет ключ на кадре целиком.
+    pub fn paste_key(&mut self, frame: u32, k: &KeyCopy) {
+        self.remove_key(frame);
+        if let Some((v, e)) = k.pos {
+            self.pos.set(frame, v, e);
+        }
+        if let Some((v, e)) = k.rot {
+            self.rot.set(frame, v, e);
+        }
+        if let Some((v, e)) = k.scale {
+            self.scale.set(frame, v, e);
+        }
+    }
+
     /// Отсортированный список кадров, где есть хоть один ключ.
     pub fn key_frames(&self) -> Vec<u32> {
         let mut v: Vec<u32> = self
@@ -219,6 +254,17 @@ mod tests {
         t.set(4, 2.0, Easing::Linear);
         assert_eq!(t.sample(3.9), 1.0);
         assert_eq!(t.sample(4.0), 2.0);
+    }
+
+    #[test]
+    fn copy_paste_key() {
+        let mut t = PartTracks::default();
+        t.set_key(2, Offset { pos: Vec2::new(1.0, 2.0), rot: 0.5, scale: Vec2::ZERO }, Easing::Step);
+        let k = t.copy_key(2).unwrap();
+        t.paste_key(10, &k);
+        assert_eq!(t.key_frames(), vec![2, 10]);
+        assert_eq!(t.easing_at(10), Some(Easing::Step));
+        assert!(t.copy_key(5).is_none());
     }
 
     #[test]

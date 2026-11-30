@@ -19,8 +19,8 @@ const ONION_AFTER: Color32 = Color32::from_rgb(80, 210, 140);
 #[derive(Clone, Copy)]
 enum Drag {
     Scrub,
-    /// Ключ: (часть, исходный кадр, текущий кадр).
-    Key(PartId, u32, u32),
+    /// Выделенные ключи: исходный кадр захваченного ключа и текущий кадр под курсором.
+    Keys { from: u32, to: u32 },
     End,
     OnionBefore,
     OnionAfter,
@@ -149,7 +149,7 @@ impl Timeline {
         for (row, (id, depth)) in rows.iter().enumerate() {
             let y = rect.top() + RULER_H + row as f32 * ROW_H;
             let row_rect = Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), ROW_H));
-            let selected = doc.selected == Some(*id);
+            let selected = doc.is_selected(*id);
             let bg = if selected {
                 visuals.selection.bg_fill.gamma_multiply(0.5)
             } else if row % 2 == 0 {
@@ -180,15 +180,17 @@ impl Timeline {
                 }
             }
             for f in frames {
+                let picked = doc.key_selection.contains(&(*id, f));
                 let shown = match self.drag {
-                    Some(Drag::Key(did, from, to)) if did == *id && from == f => to,
-                    _ => f,
+                    Some(Drag::Keys { from, to }) if picked => (f as i64 + to as i64 - from as i64).max(0),
+                    _ => f as i64,
                 };
-                let c = Pos2::new(x_of(shown as i64) + fw * 0.5, y + ROW_H * 0.5);
+                let c = Pos2::new(x_of(shown) + fw * 0.5, y + ROW_H * 0.5);
                 let color = easing_color(tracks.easing_at(f).unwrap_or_default());
-                let r = 5.0;
+                let r = if picked { 6.0 } else { 5.0 };
+                let outline = if picked { Stroke::new(2.0, Color32::WHITE) } else { Stroke::new(1.0, Color32::BLACK) };
                 let pts = vec![Pos2::new(c.x, c.y - r), Pos2::new(c.x + r, c.y), Pos2::new(c.x, c.y + r), Pos2::new(c.x - r, c.y)];
-                painter.add(egui::Shape::convex_polygon(pts, color, Stroke::new(1.0, Color32::BLACK)));
+                painter.add(egui::Shape::convex_polygon(pts, color, outline));
                 if pointer.is_some_and(|p| (p - c).length() <= r + 2.0) {
                     hovered_key = Some((*id, f));
                 }
@@ -280,8 +282,13 @@ impl Timeline {
                 }
                 (_, Some(d)) => Some(d),
                 (Some((id, f)), None) => {
+                    // тянем невыделенный ключ — выделяем только его
+                    if !doc.key_selection.contains(&(id, f)) {
+                        doc.key_selection.clear();
+                        doc.key_selection.insert((id, f));
+                    }
                     doc.selected = Some(id);
-                    Some(Drag::Key(id, f, f))
+                    Some(Drag::Keys { from: f, to: f })
                 }
                 _ => origin.filter(|p| p.x > rect.left() + NAME_W).map(|_| Drag::Scrub),
             };
@@ -297,7 +304,7 @@ impl Timeline {
                     doc.frame = f;
                     doc.playing = false;
                 }
-                Drag::Key(_, _, to) => *to = f,
+                Drag::Keys { to, .. } => *to = f,
                 Drag::End => {
                     doc.project.rig.states[si].length = edge.clamp(1, MAX_FRAME);
                     doc.dirty = true;
@@ -308,12 +315,10 @@ impl Timeline {
         }
 
         if resp.drag_stopped() {
-            if let Some(Drag::Key(id, from, to)) = self.drag {
+            if let Some(Drag::Keys { from, to }) = self.drag {
                 if from != to {
                     doc.checkpoint();
-                    let st = &mut doc.project.rig.states[si];
-                    st.tracks_mut(id).move_key(from, to);
-                    st.length = st.length.max(to + 1);
+                    doc.shift_selected_keys(to as i64 - from as i64);
                     doc.frame = to;
                 }
             }
@@ -329,16 +334,31 @@ impl Timeline {
 
         if resp.clicked() && ruler_hit.is_none() {
             if let Some(p) = resp.interact_pointer_pos() {
+                let m = ui.input(|i| i.modifiers);
                 if let Some((id, f)) = hovered_key {
-                    doc.selected = Some(id);
+                    if m.shift || m.command {
+                        // добавить/убрать ключ из выделения
+                        if !doc.key_selection.remove(&(id, f)) {
+                            doc.key_selection.insert((id, f));
+                        }
+                    } else {
+                        doc.key_selection.clear();
+                        doc.key_selection.insert((id, f));
+                        doc.select_only(Some(id));
+                    }
                     doc.frame = f;
                 } else {
+                    doc.key_selection.clear();
                     if p.x > rect.left() + NAME_W {
                         doc.frame = self.frame_at(rect, p.x);
                         doc.playing = false;
                     }
                     if let Some(id) = row_of(p.y) {
-                        doc.selected = Some(id);
+                        if p.x < rect.left() + NAME_W {
+                            doc.select_click(id, m.shift, m.command);
+                        } else if !doc.is_selected(id) {
+                            doc.select_only(Some(id));
+                        }
                     }
                 }
             }
@@ -346,35 +366,60 @@ impl Timeline {
 
         if resp.secondary_clicked() {
             self.menu_key = hovered_key;
+            // ПКМ по невыделенному ключу — выделить его
+            if let Some(k) = hovered_key.filter(|k| !doc.key_selection.contains(k)) {
+                doc.key_selection.clear();
+                doc.key_selection.insert(k);
+            }
+            // ПКМ по пустому месту ставит бегунок, чтобы «Вставить» шло туда
+            if let (None, Some(p)) = (hovered_key, resp.interact_pointer_pos()) {
+                if p.x > rect.left() + NAME_W {
+                    doc.frame = self.frame_at(rect, p.x);
+                }
+            }
         }
 
         let menu_key = self.menu_key;
-        resp.context_menu(|ui| {
-            let Some((id, f)) = menu_key else {
-                ui.label("ПКМ по ключу — easing и удаление");
-                return;
-            };
-            ui.label(format!("Ключ: кадр {f}"));
-            ui.separator();
-            let current = doc.project.rig.states[si].tracks.get(id).and_then(|t| t.easing_at(f));
-            for e in Easing::ALL {
-                if ui.radio(current == Some(e), e.label()).clicked() {
-                    doc.checkpoint();
-                    doc.project.rig.states[si].tracks_mut(id).set_easing(f, e);
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if icons::button_text(ui, icons::TRASH, "Удалить ключ").clicked() {
-                doc.checkpoint();
-                doc.project.rig.states[si].tracks_mut(id).remove_key(f);
-                ui.close();
-            }
-        });
+        resp.context_menu(|ui| key_menu(ui, doc, si, menu_key));
 
         if hovered_key.is_some() && ruler_hit.is_none() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
+    }
+}
+
+fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(PartId, u32)>) {
+    let n = doc.key_selection.len();
+    if menu_key.is_some() {
+        ui.label(if n > 1 { format!("Ключей: {n}") } else { format!("Ключ: кадр {}", menu_key.map_or(0, |k| k.1)) });
+        ui.separator();
+        // easing общий для всех выделенных, если совпадает
+        let st = &doc.project.rig.states[si];
+        let easings: Vec<Option<Easing>> = doc.key_selection.iter().map(|(p, f)| st.tracks.get(*p).and_then(|t| t.easing_at(*f))).collect();
+        let current = easings.first().copied().flatten().filter(|e| easings.iter().all(|x| *x == Some(*e)));
+        for e in Easing::ALL {
+            if ui.radio(current == Some(e), e.label()).clicked() {
+                doc.checkpoint();
+                let keys: Vec<(PartId, u32)> = doc.key_selection.iter().copied().collect();
+                for (p, f) in keys {
+                    doc.project.rig.states[si].tracks_mut(p).set_easing(f, e);
+                }
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Копировать   Ctrl+C").clicked() {
+            doc.copy_keys();
+            ui.close();
+        }
+    }
+    if ui.add_enabled(doc.has_key_clipboard(), egui::Button::new(format!("Вставить на кадр {}   Ctrl+V", doc.frame))).clicked() {
+        doc.paste_keys();
+        ui.close();
+    }
+    if menu_key.is_some() && icons::button_text(ui, icons::TRASH, "Удалить   Del").clicked() {
+        doc.delete_keys();
+        ui.close();
     }
 }
 
@@ -388,21 +433,16 @@ fn bracket(painter: &egui::Painter, x: f32, ruler: Rect, left: bool, color: Colo
     painter.line_segment([Pos2::new(x, b), Pos2::new(x + dx, b)], s);
 }
 
+/// Ключ на текущий кадр всем выделенным частям.
 pub fn add_key(doc: &mut Document) {
-    if let (Some(si), Some(id)) = (doc.state, doc.selected) {
-        doc.checkpoint();
+    let Some(si) = doc.state else { return };
+    if doc.selection.is_empty() {
+        return;
+    }
+    doc.checkpoint();
+    for id in doc.selection.clone() {
         doc.project.rig.add_key(id, si, doc.frame);
     }
-}
-
-pub fn delete_key(doc: &mut Document) -> bool {
-    let (Some(si), Some(id)) = (doc.state, doc.selected) else { return false };
-    let has = doc.project.rig.states[si].tracks.get(id).is_some_and(|t| t.key_frames().contains(&doc.frame));
-    if has {
-        doc.checkpoint();
-        doc.project.rig.states[si].tracks_mut(id).remove_key(doc.frame);
-    }
-    has
 }
 
 fn easing_color(e: Easing) -> Color32 {
