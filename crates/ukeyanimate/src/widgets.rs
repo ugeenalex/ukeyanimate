@@ -7,28 +7,39 @@ use crate::theme;
 
 /// Сворачиваемая секция: шеврон, заголовок и линия до края.
 pub fn section<R>(ui: &mut Ui, id: &str, title: &str, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    section_tools(ui, id, title, |_| {}, add)
+}
+
+/// Секция с кнопками в заголовке (справа).
+pub fn section_tools<R>(ui: &mut Ui, id: &str, title: &str, tools: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let id = ui.make_persistent_id(id);
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
     let open = state.is_open();
 
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), Sense::click());
     if resp.clicked() {
         state.toggle(ui);
     }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    // кнопки справа — добавляются после заголовка и перехватывают свои клики
+    let mut tools_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    tools(&mut tools_ui);
+    let tools_left = if tools_ui.min_rect().width() > 1.0 { tools_ui.min_rect().left() - 8.0 } else { rect.right() - 4.0 };
+
     let painter = ui.painter_at(rect);
     let src = if open { icons::CHEVRON_DOWN } else { icons::CHEVRON_RIGHT };
     let icon_rect = egui::Rect::from_center_size(rect.left_center() + egui::vec2(10.0, 0.0), egui::vec2(14.0, 14.0));
     egui::Image::new(src).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
-    let galley = painter.layout_no_wrap(title.to_owned(), egui::FontId::proportional(14.5), theme::TEXT);
+    let galley = painter.layout_no_wrap(title.to_owned(), theme::title(), theme::TEXT);
     let text_pos = rect.left_center() + egui::vec2(24.0, -galley.size().y * 0.5);
     let text_w = galley.size().x;
     painter.galley(text_pos, galley, theme::TEXT);
     let line_x = text_pos.x + text_w + 10.0;
-    if line_x < rect.right() - 4.0 {
-        painter.line_segment([egui::pos2(line_x, rect.center().y), egui::pos2(rect.right() - 4.0, rect.center().y)], Stroke::new(1.0, theme::SEPARATOR));
-    }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if line_x < tools_left {
+        painter.line_segment([egui::pos2(line_x, rect.center().y), egui::pos2(tools_left, rect.center().y)], Stroke::new(1.0, theme::SEPARATOR));
     }
     state.store(ui.ctx());
 
@@ -49,7 +60,7 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         ui.set_min_height(theme::ROW_H);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(theme::LABEL_W, theme::ROW_H), Sense::hover());
-        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.5), theme::TEXT_WEAK);
+        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, crate::theme::body(), theme::TEXT_WEAK);
         add(ui)
     })
     .inner
@@ -143,6 +154,6 @@ pub fn panel_header(ui: &mut Ui, title: &str) {
     let p = ui.painter();
     p.rect_filled(bar, 0.0, theme::HEADER);
     p.rect_filled(egui::Rect::from_min_size(bar.min, egui::vec2(3.0, bar.height())), 0.0, theme::ACCENT);
-    p.text(egui::pos2(rect.left() + 2.0, rect.center().y), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.5), theme::TEXT);
+    p.text(egui::pos2(rect.left() + 2.0, rect.center().y), egui::Align2::LEFT_CENTER, title, crate::theme::title(), theme::TEXT);
     ui.add_space(4.0);
 }

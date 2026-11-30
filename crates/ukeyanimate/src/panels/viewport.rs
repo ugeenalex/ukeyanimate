@@ -231,7 +231,7 @@ impl Viewport {
                 "{:.0}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки",
                 self.zoom * 100.0
             ),
-            egui::FontId::proportional(12.0),
+            crate::theme::body(),
             Color32::from_gray(140),
         );
     }
@@ -503,7 +503,7 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
         r.left_top() + egui::vec2(0.0, -4.0),
         egui::Align2::LEFT_BOTTOM,
         format!("холст {}×{}{}", c.width, c.height, if active { "" } else { " (экспорт по содержимому)" }),
-        egui::FontId::proportional(11.0),
+        crate::theme::body(),
         Color32::from_gray(130),
     );
     let o = to_pos(view.transform_point2(Vec2::ZERO));

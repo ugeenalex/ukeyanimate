@@ -4,7 +4,7 @@ use egui::{Color32, CursorIcon, Pos2, Rect, Stroke};
 use glam::{Affine2, Vec2};
 use ukey_core::project::Guides;
 
-pub const RULER: f32 = 18.0;
+pub const RULER: f32 = 22.0;
 const GUIDE_COLOR: Color32 = Color32::from_rgb(0, 200, 230);
 /// Радиус захвата направляющей, экранные точки.
 const GRAB: f32 = 4.0;
@@ -174,14 +174,14 @@ pub fn draw_guides(painter: &egui::Painter, rect: Rect, guides: &Guides, view: A
                     let x = view.transform_point2(Vec2::new(*v, 0.0)).x;
                     painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], stroke);
                     if hot {
-                        painter.text(Pos2::new(x + 4.0, rect.top() + RULER + 4.0), egui::Align2::LEFT_TOP, format!("x {v:.0}"), egui::FontId::monospace(11.0), GUIDE_COLOR);
+                        painter.text(Pos2::new(x + 4.0, rect.top() + RULER + 4.0), egui::Align2::LEFT_TOP, format!("x {v:.0}"), crate::theme::mono(), GUIDE_COLOR);
                     }
                 }
                 Axis::Horizontal => {
                     let y = view.transform_point2(Vec2::new(0.0, *v)).y;
                     painter.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], stroke);
                     if hot {
-                        painter.text(Pos2::new(rect.left() + RULER + 4.0, y + 4.0), egui::Align2::LEFT_TOP, format!("y {v:.0}"), egui::FontId::monospace(11.0), GUIDE_COLOR);
+                        painter.text(Pos2::new(rect.left() + RULER + 4.0, y + 4.0), egui::Align2::LEFT_TOP, format!("y {v:.0}"), crate::theme::mono(), GUIDE_COLOR);
                     }
                 }
             }
@@ -207,7 +207,7 @@ pub fn draw_rulers(painter: &egui::Painter, rect: Rect, view: Affine2, zoom: f32
     let inv = view.inverse();
     let step = tick_step(zoom);
     let minor = step / 5.0;
-    let font = egui::FontId::monospace(9.0);
+    let font = crate::theme::mono();
 
     // горизонтальная линейка (координата X); целый индекс — без накопления ошибки
     let (x0, x1) = (inv.transform_point2(Vec2::new(top.left(), 0.0)).x, inv.transform_point2(Vec2::new(top.right(), 0.0)).x);
@@ -230,7 +230,10 @@ pub fn draw_rulers(painter: &egui::Painter, rect: Rect, view: Affine2, zoom: f32
         let w = if major { RULER * 0.6 } else { RULER * 0.25 };
         painter.line_segment([Pos2::new(left.right() - w, y), Pos2::new(left.right(), y)], Stroke::new(1.0, fg));
         if major {
-            painter.text(Pos2::new(left.left() + 1.0, y + 2.0), egui::Align2::LEFT_TOP, format!("{v:.0}"), font.clone(), fg);
+            // подпись повёрнута вдоль линейки, как в графических редакторах
+            let galley = painter.layout_no_wrap(format!("{v:.0}"), font.clone(), fg);
+            let pos = Pos2::new(left.left() + 2.0, y - 2.0);
+            painter.add(egui::epaint::TextShape::new(pos, galley, fg).with_angle(-std::f32::consts::FRAC_PI_2));
         }
     }
 

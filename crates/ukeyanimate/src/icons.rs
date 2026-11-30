@@ -23,6 +23,8 @@ pub const DUPLICATE: ImageSource<'static> = egui::include_image!("../assets/icon
 pub const PLUS: ImageSource<'static> = egui::include_image!("../assets/icons/plus.svg");
 pub const HOME: ImageSource<'static> = egui::include_image!("../assets/icons/focus-centered.svg");
 pub const ONION: ImageSource<'static> = egui::include_image!("../assets/icons/layers-subtract.svg");
+pub const BASE: ImageSource<'static> = egui::include_image!("../assets/icons/template.svg");
+pub const STATE: ImageSource<'static> = egui::include_image!("../assets/icons/keyframes.svg");
 pub const KEY: ImageSource<'static> = egui::include_image!("../assets/icons/keyframe.svg");
 
 pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {

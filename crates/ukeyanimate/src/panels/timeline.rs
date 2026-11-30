@@ -27,6 +27,9 @@ const GRID_LINE: Color32 = Color32::from_rgb(24, 25, 27);
 const TWEEN: Color32 = Color32::from_rgb(38, 120, 108);
 const KEY_CELL: Color32 = Color32::from_rgb(120, 122, 128);
 
+/// Сетка после раскладки: прямоугольник, отклик, ключ под курсором.
+type GridInfo = (Rect, egui::Response, Option<(PartId, u32)>);
+
 /// Что тащим по таймлайну.
 #[derive(Clone, Copy)]
 enum Drag {
@@ -113,9 +116,13 @@ impl Timeline {
 
         // тело: слои + сетка, общая вертикальная прокрутка
         // высота от фактического низа панели: available_height у изменяемой панели «растягивается»
-        let body_h = (ui.clip_rect().bottom() - ui.cursor().top() - HSCROLL_H - 8.0).max(40.0);
-        let mut grid_info: Option<(Rect, egui::Response)> = None;
-        egui::ScrollArea::vertical().id_salt("tl-body").max_height(body_h).auto_shrink([false, true]).show(ui, |ui| {
+        let body_h = (ui.max_rect().bottom() - ui.cursor().top() - HSCROLL_H - 8.0).max(34.0);
+        let mut grid_info: Option<GridInfo> = None;
+        let out = egui::ScrollArea::vertical()
+            .id_salt("tl-body")
+            .max_height(body_h)
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(ui, |ui| {
             let h = rows.len().max(1) as f32 * theme::LAYER_H;
             let (content, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
             let names = Rect::from_min_size(content.min, Vec2::new(NAME_W, h));
@@ -128,19 +135,22 @@ impl Timeline {
                 }
             }
             let resp = ui.interact(grid, ui.scope_id().with("tl-grid"), Sense::click_and_drag());
-            grid_info = Some((grid, resp));
+            // рисуем внутри области прокрутки — она обрезает строки, не влезшие по высоте
+            let hovered = self.draw_grid(ui, grid, &resp, geo, doc, si, &rows);
+            grid_info = Some((grid, resp, hovered));
         });
-        let Some((grid, grid_resp)) = grid_info else { return };
+        let Some((grid, grid_resp, hovered_key)) = grid_info else { return };
+        let body_view = out.inner_rect;
 
         // горизонтальная полоса прокрутки под сеткой
         let (bar_row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HSCROLL_H), Sense::hover());
         let track = Rect::from_min_max(Pos2::new(bar_row.left() + NAME_W, bar_row.top() + 2.0), Pos2::new(bar_row.right(), bar_row.bottom()));
         self.scrollbar(ui, track, visible as f32 * self.frame_w, grid_w, max_scroll);
 
-        let hovered_key = self.draw_grid(ui, grid, &grid_resp, geo, doc, si, &rows);
-        self.draw_playhead_line(ui, grid.union(ruler), geo, doc, ruler);
+        let visible_grid = grid.intersect(body_view);
+        self.draw_playhead_line(ui, visible_grid.union(ruler), geo, doc, ruler);
 
-        self.wheel(ui, ruler.union(grid), &ruler_resp, &grid_resp, max_scroll);
+        self.wheel(ui, ruler.union(visible_grid), &ruler_resp, &grid_resp, max_scroll);
         self.interact(ui, geo, ruler, &ruler_resp, grid, &grid_resp, doc, si, &rows, hovered_key, onion);
         layer_row::apply(ui, doc, acts);
     }
@@ -233,7 +243,7 @@ impl Timeline {
             let h = if major { 7.0 } else { 4.0 };
             painter.line_segment([Pos2::new(x, ruler.bottom() - h), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, Color32::from_gray(90)));
             if major || f == 0 {
-                painter.text(Pos2::new(x + g.fw * 0.5, ruler.center().y - 2.0), egui::Align2::CENTER_CENTER, n.to_string(), egui::FontId::monospace(11.0), theme::TEXT_WEAK);
+                painter.text(Pos2::new(x + g.fw * 0.5, ruler.center().y - 2.0), egui::Align2::CENTER_CENTER, n.to_string(), crate::theme::mono(), theme::TEXT_WEAK);
             }
         }
 
@@ -260,7 +270,7 @@ impl Timeline {
         let w = (label.len() as f32 * 7.5 + 12.0).max(g.fw).max(22.0);
         let head = Rect::from_center_size(Pos2::new(px, ruler.center().y), Vec2::new(w, RULER_H - 6.0));
         painter.rect_filled(head, 4.0, PLAYHEAD);
-        painter.text(head.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::monospace(12.0), Color32::WHITE);
+        painter.text(head.center(), egui::Align2::CENTER_CENTER, label, crate::theme::mono(), Color32::WHITE);
     }
 
     fn draw_playhead_line(&self, ui: &egui::Ui, area: Rect, g: Geo, doc: &Document, ruler: Rect) {

@@ -47,7 +47,7 @@ pub fn header(ui: &mut Ui, doc: &Document, title: &str, o: RowOptions, acts: &mu
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, theme::PANEL);
     ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::SEPARATOR));
-    ui.painter().text(rect.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.0), theme::TEXT);
+    ui.painter().text(rect.left_center() + egui::vec2(6.0, 0.0), egui::Align2::LEFT_CENTER, title, crate::theme::title(), theme::TEXT);
 
     let rig = &doc.project.rig;
     let ids: Vec<PartId> = rig.walk_tree().into_iter().map(|(p, _)| p).collect();
@@ -103,7 +103,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     egui::Image::new(icon).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
     let name_color = if visible { theme::TEXT } else { theme::TEXT_WEAK };
     let name_rect = Rect::from_min_max(Pos2::new(x0 + 24.0, rect.top()), Pos2::new(rect.right() - right_width(o) - 6.0, rect.bottom()));
-    let galley = painter.layout(part.name.clone(), egui::FontId::proportional(14.0), name_color, f32::INFINITY);
+    let galley = painter.layout(part.name.clone(), crate::theme::body(), name_color, f32::INFINITY);
     let name_w = galley.size().x;
     painter.with_clip_rect(name_rect).galley(Pos2::new(name_rect.left(), rect.center().y - galley.size().y * 0.5), galley, name_color);
     if primary {
@@ -149,7 +149,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
                 let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("layer-dnd"));
                 let n = if selected { doc.selected_roots().len() } else { 1 };
                 let label = if n > 1 { format!("{n} слоёв") } else { part.name.clone() };
-                ui.ctx().layer_painter(layer).text(p + egui::vec2(12.0, 4.0), egui::Align2::LEFT_TOP, label, egui::FontId::proportional(13.0), theme::TEXT);
+                ui.ctx().layer_painter(layer).text(p + egui::vec2(12.0, 4.0), egui::Align2::LEFT_TOP, label, crate::theme::body(), theme::TEXT);
             }
         }
         if let Some(src) = resp.dnd_release_payload::<PartId>() {

@@ -14,6 +14,22 @@ pub const SELECTION: Color32 = Color32::from_rgb(36, 56, 104);
 pub const ACCENT: Color32 = Color32::from_rgb(74, 125, 255);
 pub const SEPARATOR: Color32 = Color32::from_rgb(56, 57, 62);
 
+/// Два размера шрифта во всём интерфейсе: заголовки и основной текст.
+pub const TITLE_SIZE: f32 = 15.0;
+pub const BODY_SIZE: f32 = 13.5;
+
+pub fn title() -> egui::FontId {
+    egui::FontId::proportional(TITLE_SIZE)
+}
+
+pub fn body() -> egui::FontId {
+    egui::FontId::proportional(BODY_SIZE)
+}
+
+pub fn mono() -> egui::FontId {
+    egui::FontId::monospace(BODY_SIZE)
+}
+
 /// Высота строки свойства и поля ввода.
 pub const ROW_H: f32 = 30.0;
 /// Ширина колонки подписей в инспекторе.
@@ -27,6 +43,15 @@ pub fn apply(ctx: &egui::Context) {
 }
 
 fn configure(style: &mut Style) {
+    use egui::{FontFamily, FontId, TextStyle};
+    style.text_styles = [
+        (TextStyle::Heading, FontId::new(TITLE_SIZE, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(BODY_SIZE, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(BODY_SIZE, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(BODY_SIZE, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(BODY_SIZE, FontFamily::Monospace)),
+    ]
+    .into();
     let r = CornerRadius::same(4);
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(6.0, 6.0);
@@ -36,6 +61,8 @@ fn configure(style: &mut Style) {
     s.menu_margin = Margin::same(6);
     s.indent = 16.0;
     s.combo_width = 120.0;
+    // полосы прокрутки всегда видны и не перекрывают содержимое
+    s.scroll = egui::style::ScrollStyle::solid();
 
     let v: &mut Visuals = &mut style.visuals;
     v.dark_mode = true;

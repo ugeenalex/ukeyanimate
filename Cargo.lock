@@ -2532,7 +2532,7 @@ dependencies = [
 
 [[package]]
 name = "ukey-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "ukeyanimate"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2553,6 +2553,8 @@ dependencies = [
  "glam",
  "image",
  "rfd",
+ "serde",
+ "serde_json",
  "ukey-core",
 ]
 

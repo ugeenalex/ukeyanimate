@@ -6,6 +6,7 @@ use crate::document::Document;
 use crate::jobs::{After, JobResult, Jobs};
 use crate::panels::hierarchy::{self, HierarchyAction};
 use crate::panels::inspector::{self, InspectorAction, InspectorState};
+use crate::settings::{Settings, UI_SCALES};
 use crate::{theme, widgets};
 use crate::panels::timeline::{self, Timeline};
 use crate::panels::viewport::{Onion, Viewport};
@@ -31,6 +32,7 @@ pub struct App {
     timeline: Timeline,
     onion: Onion,
     inspector: InspectorState,
+    settings: Settings,
     jobs: Jobs,
     trim_padding: u32,
     write_frames: bool,
@@ -45,6 +47,8 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
         theme::apply(&cc.egui_ctx);
+        let settings = Settings::load();
+        cc.egui_ctx.set_zoom_factor(settings.ui_scale);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let mut app = Self {
             doc: Document::default(),
@@ -53,6 +57,7 @@ impl App {
             timeline: Timeline::default(),
             onion: Onion::default(),
             inspector: InspectorState::default(),
+            settings,
             jobs: Jobs::new(cc.egui_ctx.clone()),
             trim_padding: 2,
             write_frames: false,
@@ -366,6 +371,18 @@ impl App {
                 }
                 ui.checkbox(&mut self.onion.enabled, "Onion skin   O");
                 ui.separator();
+                ui.menu_button("Масштаб интерфейса", |ui| {
+                    let cur = ui.ctx().zoom_factor();
+                    for s in UI_SCALES {
+                        if ui.radio((cur - s).abs() < 0.01, format!("{:.0}%", s * 100.0)).clicked() {
+                            ui.ctx().set_zoom_factor(s);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Ctrl+= / Ctrl+− / Ctrl+0").color(theme::TEXT_WEAK));
+                });
+                ui.separator();
                 let s = &mut self.viewport.settings;
                 ui.checkbox(&mut s.rulers, "Линейки   Ctrl+R");
                 ui.checkbox(&mut s.guides, "Направляющие   Ctrl+;");
@@ -486,6 +503,13 @@ impl eframe::App for App {
         self.confirm_dialog(&ctx);
         if self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+
+        // масштаб интерфейса меняется и из меню, и горячими клавишами egui — сохраняем любое изменение
+        let zoom = ctx.zoom_factor();
+        if (zoom - self.settings.ui_scale).abs() > 0.001 {
+            self.settings.ui_scale = zoom;
+            self.settings.save();
         }
 
         if self.seen_revision != self.doc.revision {

@@ -1,4 +1,4 @@
-use egui::{Color32, Rect, Sense, Ui};
+use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
 use ukey_core::PartId;
 
 use super::layer_row::{self, RowAction, RowOptions};
@@ -15,61 +15,91 @@ pub enum HierarchyAction {
 pub fn ui(ui: &mut Ui, doc: &mut Document) -> Option<HierarchyAction> {
     let mut action = None;
 
-    widgets::section(ui, "sec-states", "Состояния", |ui| states(ui, doc));
+    // кнопки в заголовках собираются в флаги и выполняются после отрисовки секций
+    let (mut add_state, mut dup_state, mut del_state) = (false, false, false);
+    let has_state = doc.state.is_some();
+    widgets::section_tools(
+        ui,
+        "sec-states",
+        "Состояния",
+        |ui| {
+            del_state = icons::enabled_button(ui, has_state, icons::TRASH, "Удалить состояние").clicked();
+            dup_state = icons::enabled_button(ui, has_state, icons::DUPLICATE, "Дублировать состояние").clicked();
+            add_state = icons::button(ui, icons::PLUS, "Новое состояние").clicked();
+        },
+        |ui| states(ui, doc),
+    );
+    if add_state {
+        doc.add_state();
+    }
+    if dup_state {
+        doc.duplicate_state();
+    }
+    if del_state {
+        doc.delete_state();
+    }
 
-    // заголовок иерархии с кнопками
-    ui.horizontal(|ui| {
-        ui.set_min_height(28.0);
-        ui.label(egui::RichText::new("Иерархия").size(14.5).color(theme::TEXT));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icons::enabled_button(ui, !doc.selection.is_empty(), icons::TRASH, "Удалить с потомками (Del)").clicked() {
-                doc.delete_selected();
-            }
-            if icons::button(ui, icons::FOLDER, "Новая группа").clicked() {
-                doc.add_group();
-            }
-            if icons::button(ui, icons::IMAGE, "Импорт PNG как дочерних частей выбранной").clicked() {
-                action = Some(HierarchyAction::ImportSprites);
-            }
-        });
-    });
+    let (mut del, mut group, mut import) = (false, false, false);
+    let has_sel = !doc.selection.is_empty();
+    let mut acts: Vec<RowAction> = Vec::new();
+    widgets::section_tools(
+        ui,
+        "sec-hierarchy",
+        "Иерархия",
+        |ui| {
+            del = icons::enabled_button(ui, has_sel, icons::TRASH, "Удалить с потомками (Del)").clicked();
+            group = icons::button(ui, icons::FOLDER, "Новая группа").clicked();
+            import = icons::button(ui, icons::IMAGE, "Импорт PNG как дочерних частей выбранной").clicked();
+        },
+        |ui| hierarchy(ui, doc, &mut acts),
+    );
+    layer_row::apply(ui, doc, acts);
+    if del {
+        doc.delete_selected();
+    }
+    if group {
+        doc.add_group();
+    }
+    if import {
+        action = Some(HierarchyAction::ImportSprites);
+    }
+    action
+}
 
+fn hierarchy(ui: &mut Ui, doc: &Document, acts: &mut Vec<RowAction>) {
     let opts = RowOptions { indent: true, lock: false, reparent: true };
     let rows = doc.project.rig.walk_tree();
-    let mut acts: Vec<RowAction> = Vec::new();
-    layer_row::header(ui, doc, "Части", opts, &mut acts);
+    layer_row::header(ui, doc, "Части", opts, acts);
 
     egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (id, depth) in &rows {
-            layer_row::row(ui, doc, *id, *depth, theme::LAYER_H, opts, &mut acts);
+            layer_row::row(ui, doc, *id, *depth, theme::LAYER_H, opts, acts);
         }
         ui.spacing_mut().item_spacing.y = 6.0;
         // свободная зона внизу — отвязать от родителя
         ui.add_space(4.0);
         let (_, zone) = ui.dnd_drop_zone::<PartId, ()>(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 6)), |ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new("перетащите сюда — в корень").small().color(theme::TEXT_WEAK));
+            ui.label(egui::RichText::new("перетащите сюда — в корень").color(theme::TEXT_WEAK));
         });
         if let Some(src) = zone {
             acts.push(RowAction::Drop(*src, None));
         }
-        ui.label(egui::RichText::new("Shift — диапазон, Ctrl — добавить. Перетащите часть на другую, чтобы привязать").small().color(theme::TEXT_WEAK));
+        ui.label(egui::RichText::new("Shift — диапазон, Ctrl — добавить. Перетащите часть на другую, чтобы привязать").color(theme::TEXT_WEAK));
     });
-
-    layer_row::apply(ui, doc, acts);
-    action
 }
 
 fn states(ui: &mut Ui, doc: &mut Document) {
-    ui.spacing_mut().item_spacing.y = 1.0;
+    ui.spacing_mut().item_spacing.y = 0.0;
     let mut pick: Option<Option<usize>> = None;
-    if state_row(ui, "Эталон", doc.state.is_none(), true).clicked() {
+    if state_row(ui, "Эталон", "база", doc.state.is_none(), true, false).clicked() {
         pick = Some(None);
     }
     for i in 0..doc.project.rig.states.len() {
-        let name = doc.project.rig.states[i].name.clone();
-        if state_row(ui, &name, doc.state == Some(i), false).clicked() {
+        let st = &doc.project.rig.states[i];
+        let (name, info, looped) = (st.name.clone(), format!("{} кадр.", st.length), st.looped);
+        if state_row(ui, &name, &info, doc.state == Some(i), false, looped).clicked() {
             pick = Some(Some(i));
         }
     }
@@ -81,24 +111,12 @@ fn states(ui: &mut Ui, doc: &mut Document) {
             doc.frame = 0;
         }
     }
-    ui.add_space(4.0);
-    ui.spacing_mut().item_spacing.y = 6.0;
-    ui.horizontal(|ui| {
-        if icons::button_text(ui, icons::PLUS, "Состояние").clicked() {
-            doc.add_state();
-        }
-        let has = doc.state.is_some();
-        if icons::enabled_button(ui, has, icons::DUPLICATE, "Дублировать состояние").clicked() {
-            doc.duplicate_state();
-        }
-        if icons::enabled_button(ui, has, icons::TRASH, "Удалить состояние").clicked() {
-            doc.delete_state();
-        }
-    });
 }
 
-fn state_row(ui: &mut Ui, name: &str, selected: bool, base: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
+/// Строка состояния в стиле строк слоёв.
+fn state_row(ui: &mut Ui, name: &str, info: &str, selected: bool, base: bool, looped: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::LAYER_H), Sense::click());
+    let p = ui.painter_at(rect);
     let bg = if selected {
         theme::SELECTION
     } else if resp.hovered() {
@@ -106,16 +124,24 @@ fn state_row(ui: &mut Ui, name: &str, selected: bool, base: bool) -> egui::Respo
     } else {
         Color32::from_rgb(33, 34, 37)
     };
-    let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, bg);
-    if selected {
-        p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, theme::ACCENT);
+    p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::BG));
+    let stripe = if selected { theme::ACCENT } else { theme::SEPARATOR };
+    p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())), 0.0, stripe);
+
+    let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), egui::vec2(16.0, 16.0));
+    egui::Image::new(if base { icons::BASE } else { icons::STATE }).tint(theme::TEXT_WEAK).paint_at(ui, icon_rect);
+    p.text(Pos2::new(rect.left() + 36.0, rect.center().y), egui::Align2::LEFT_CENTER, name, theme::body(), theme::TEXT);
+
+    // справа: длина и признак цикла
+    let mut x = rect.right() - 10.0;
+    if looped {
+        let r = Rect::from_center_size(Pos2::new(x - 8.0, rect.center().y), egui::vec2(14.0, 14.0));
+        egui::Image::new(icons::LOOP).tint(theme::TEXT_WEAK).paint_at(ui, r);
+        x -= 24.0;
     }
-    let font = egui::FontId::proportional(13.5);
-    let g = p.text(rect.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, name, font, theme::TEXT);
-    if base {
-        p.text(g.right_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, "база", egui::FontId::proportional(11.5), theme::TEXT_WEAK);
-    }
+    p.text(Pos2::new(x, rect.center().y), egui::Align2::RIGHT_CENTER, info, theme::body(), theme::TEXT_WEAK);
+
     if base {
         resp.on_hover_text("Базовая поза и спрайты для всех состояний")
     } else {
