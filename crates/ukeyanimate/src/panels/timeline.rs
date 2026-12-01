@@ -335,13 +335,11 @@ impl Timeline {
         let label_every = if g.fw < 10.0 { 10 } else { 5 };
         for f in first..=last {
             let x = g.x(f);
-            // метки как в Animate: 1, 5, 10, 15…; каждый пятый кадр отмечен полоской по нижнему краю
+            // метки как в Animate: 1, 5, 10, 15…
             let n = f + 1;
             let major = n % label_every == 0;
-            if n % 5 == 0 {
-                let band = Rect::from_min_max(Pos2::new(x, ruler.bottom() - 3.0), Pos2::new(x + g.fw, ruler.bottom()));
-                painter.rect_filled(band, 0.0, theme::p().button);
-            }
+            let h = if major { 7.0 } else { 4.0 };
+            painter.line_segment([Pos2::new(x, ruler.bottom() - h), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, theme::p().tick));
             if major || f == 0 {
                 painter.text(
                     Pos2::new(x + g.fw * 0.5, ruler.center().y - 2.0),
@@ -407,10 +405,21 @@ impl Timeline {
         let painter = ui.painter_at(grid);
         let st = &doc.project.rig.states[si];
         let len = st.length as i64;
+        let (first, last) = (g.frame_at(grid.left()) as i64, g.frame_at(grid.right()) as i64 + 1);
         let pointer = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()) } else { None }.or(resp.interact_pointer_pos()).or(resp.hover_pos());
         let mut hovered = None;
 
         painter.rect_filled(grid, 0.0, theme::p().grid_bg);
+        // полосы каждые 5 кадров и линии между кадрами
+        for f in first..=last {
+            let x = g.x(f);
+            if (f + 1) % 5 == 0 {
+                painter.rect_filled(Rect::from_min_max(Pos2::new(x, grid.top()), Pos2::new(x + g.fw, grid.bottom())), 0.0, theme::p().grid_band);
+            }
+            if g.fw >= 8.0 {
+                painter.line_segment([Pos2::new(x, grid.top()), Pos2::new(x, grid.bottom())], Stroke::new(1.0, theme::p().grid_line));
+            }
+        }
 
         for (row, (id, _)) in rows.iter().enumerate() {
             let y = grid.top() + row as f32 * theme::LAYER_H;
@@ -418,6 +427,7 @@ impl Timeline {
             if doc.is_selected(*id) {
                 painter.rect_filled(rr, 0.0, theme::p().selection.gamma_multiply(0.45));
             }
+            painter.line_segment([rr.left_bottom(), rr.right_bottom()], Stroke::new(1.0, theme::p().bg));
 
             // у свёрнутой части — метки ключей скрытых потомков
             let part = &doc.project.rig.parts[*id];

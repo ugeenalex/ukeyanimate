@@ -44,8 +44,11 @@ pub struct Palette {
     /// Линейки вьюпорта.
     pub ruler_bg: Color32,
     pub ruler_fg: Color32,
-    /// Таймлайн: фон сетки кадров.
+    /// Таймлайн: сетка кадров.
     pub grid_bg: Color32,
+    pub grid_band: Color32,
+    pub grid_line: Color32,
+    pub tick: Color32,
     /// Промежуток между ключами, ячейка ключа, точка ключа, полоска «держится».
     pub tween: Color32,
     pub key_cell: Color32,
@@ -84,6 +87,9 @@ pub const DARK: Palette = Palette {
     ruler_bg: Color32::from_gray(24),
     ruler_fg: Color32::from_gray(140),
     grid_bg: Color32::from_rgb(29, 30, 33),
+    grid_band: Color32::from_rgb(35, 36, 40),
+    grid_line: Color32::from_rgb(24, 25, 27),
+    tick: Color32::from_gray(90),
     tween: Color32::from_rgb(38, 120, 108),
     key_cell: Color32::from_rgb(120, 122, 128),
     key_dot: Color32::from_gray(15),
@@ -120,6 +126,9 @@ pub const LIGHT: Palette = Palette {
     ruler_bg: Color32::from_gray(226),
     ruler_fg: Color32::from_gray(95),
     grid_bg: Color32::from_rgb(248, 249, 251),
+    grid_band: Color32::from_rgb(236, 238, 242),
+    grid_line: Color32::from_rgb(216, 218, 223),
+    tick: Color32::from_gray(150),
     tween: Color32::from_rgb(150, 208, 198),
     key_cell: Color32::from_rgb(160, 163, 170),
     key_dot: Color32::from_gray(35),
