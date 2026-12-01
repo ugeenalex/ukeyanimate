@@ -335,11 +335,13 @@ impl Timeline {
         let label_every = if g.fw < 10.0 { 10 } else { 5 };
         for f in first..=last {
             let x = g.x(f);
-            // метки как в Animate: 1, 5, 10, 15…
+            // метки как в Animate: 1, 5, 10, 15…; каждый пятый кадр отмечен полоской по нижнему краю
             let n = f + 1;
             let major = n % label_every == 0;
-            let h = if major { 7.0 } else { 4.0 };
-            painter.line_segment([Pos2::new(x, ruler.bottom() - h), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, theme::p().tick));
+            if n % 5 == 0 {
+                let band = Rect::from_min_max(Pos2::new(x, ruler.bottom() - 3.0), Pos2::new(x + g.fw, ruler.bottom()));
+                painter.rect_filled(band, 0.0, theme::p().button);
+            }
             if major || f == 0 {
                 painter.text(
                     Pos2::new(x + g.fw * 0.5, ruler.center().y - 2.0),
@@ -405,21 +407,10 @@ impl Timeline {
         let painter = ui.painter_at(grid);
         let st = &doc.project.rig.states[si];
         let len = st.length as i64;
-        let (first, last) = (g.frame_at(grid.left()) as i64, g.frame_at(grid.right()) as i64 + 1);
         let pointer = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()) } else { None }.or(resp.interact_pointer_pos()).or(resp.hover_pos());
         let mut hovered = None;
 
         painter.rect_filled(grid, 0.0, theme::p().grid_bg);
-        // полосы каждые 5 кадров и линии между кадрами
-        for f in first..=last {
-            let x = g.x(f);
-            if (f + 1) % 5 == 0 {
-                painter.rect_filled(Rect::from_min_max(Pos2::new(x, grid.top()), Pos2::new(x + g.fw, grid.bottom())), 0.0, theme::p().grid_band);
-            }
-            if g.fw >= 8.0 {
-                painter.line_segment([Pos2::new(x, grid.top()), Pos2::new(x, grid.bottom())], Stroke::new(1.0, theme::p().grid_line));
-            }
-        }
 
         for (row, (id, _)) in rows.iter().enumerate() {
             let y = grid.top() + row as f32 * theme::LAYER_H;
@@ -427,7 +418,6 @@ impl Timeline {
             if doc.is_selected(*id) {
                 painter.rect_filled(rr, 0.0, theme::p().selection.gamma_multiply(0.45));
             }
-            painter.line_segment([rr.left_bottom(), rr.right_bottom()], Stroke::new(1.0, theme::p().bg));
 
             // у свёрнутой части — метки ключей скрытых потомков
             let part = &doc.project.rig.parts[*id];
@@ -448,14 +438,18 @@ impl Timeline {
 
             let Some(tracks) = st.tracks.get(*id) else { continue };
             let frames = tracks.key_frames();
-            let cell = |f: i64| Rect::from_min_max(Pos2::new(g.x(f) + 1.0, y + 3.0), Pos2::new(g.x(f + 1) - 1.0, y + theme::LAYER_H - 3.0));
+            let key = |f: i64| key_rect(g, f, y);
+            let rounding = key(0).width().min(key(0).height()) * 0.22;
 
-            // анимация между ключами — заливка, как твин в Animate
+            // анимация между ключами — скруглённая полоса от ключа до ключа, как твин в Animate
             for w in frames.windows(2) {
                 let (a, b) = (w[0] as i64, w[1] as i64);
                 if b > a + 1 && tracks.easing_at(w[0]) != Some(Easing::Step) {
-                    let r = Rect::from_min_max(cell(a + 1).min, cell(b - 1).max);
-                    painter.rect_filled(r, 0.0, theme::p().tween);
+                    let (ka, kb) = (key(a), key(b));
+                    let r = Rect::from_min_max(Pos2::new(ka.right() + KEY_GAP, ka.top()), Pos2::new(kb.left() - KEY_GAP, kb.bottom()));
+                    if r.width() > 0.0 {
+                        painter.rect_filled(r, rounding, theme::p().tween);
+                    }
                 }
             }
 
@@ -465,13 +459,10 @@ impl Timeline {
                     Some(Drag::Keys { from, to }) if picked => (f as i64 + to as i64 - from as i64).max(0),
                     _ => f as i64,
                 };
-                let c = cell(shown);
-                painter.rect_filled(c, 2.0, if picked { theme::p().accent } else { theme::p().key_cell });
-                let r = (g.fw * 0.28).clamp(2.5, 5.0);
-                painter.circle_filled(c.center(), r, theme::p().key_dot);
-                // цвет easing — полоска внизу ячейки
-                let e = theme::easing_color(tracks.easing_at(f).unwrap_or_default());
-                painter.rect_filled(Rect::from_min_max(Pos2::new(c.left(), c.bottom() - 3.0), c.max), 0.0, e);
+                let c = key(shown);
+                let (fill, dot) = if picked { (theme::p().accent, Color32::WHITE) } else { (theme::p().key_cell, theme::p().key_dot) };
+                painter.rect_filled(c, rounding, fill);
+                painter.circle_filled(c.center(), (c.width().min(c.height()) * 0.24).clamp(2.5, 6.0), dot);
                 if pointer.is_some_and(|p| c.expand(1.0).contains(p)) {
                     hovered = Some((*id, f));
                 }
@@ -738,6 +729,19 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
 }
 
 /// Скобка onion skin: `[` слева или `]` справа.
+/// Зазор между ключом и полосой анимации.
+const KEY_GAP: f32 = 2.0;
+
+/// Ключ в ячейке кадра: во всю высоту строки (с отступами), шириной в кадр,
+/// но не шире высоты — при крупном масштабе ключ становится квадратом по центру кадра.
+fn key_rect(g: Geo, f: i64, row_top: f32) -> Rect {
+    let pad = 3.5;
+    let h = theme::LAYER_H - pad * 2.0;
+    let w = (g.fw - 2.0).min(h).max(2.0);
+    let cx = g.x(f) + g.fw * 0.5;
+    Rect::from_center_size(Pos2::new(cx, row_top + theme::LAYER_H * 0.5), Vec2::new(w, h))
+}
+
 fn bracket(painter: &egui::Painter, x: f32, ruler: Rect, left: bool, color: Color32) {
     let dx = if left { 5.0 } else { -5.0 };
     let (t, b) = (ruler.top() + 3.0, ruler.bottom() - 3.0);
