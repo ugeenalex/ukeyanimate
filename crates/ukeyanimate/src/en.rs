@@ -237,6 +237,7 @@ pub const PAIRS: &[(&str, &str)] = &[
         "Animation length. The end is the blue marker on the ruler; double-click it to snap to the last key",
     ),
     ("Ключей: {}", "Keys: {}"),
+    ("Easing: {}", "Easing: {}"),
     ("Ключ: кадр {}", "Key: frame {}"),
     ("Копировать   Ctrl+C", "Copy   Ctrl+C"),
     ("Вставить на кадр {}   Ctrl+V", "Paste at frame {}   Ctrl+V"),

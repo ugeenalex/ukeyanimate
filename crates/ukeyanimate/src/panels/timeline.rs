@@ -472,7 +472,8 @@ impl Timeline {
                 let c = key(shown);
                 let (fill, dot) = if picked { (theme::p().accent, Color32::WHITE) } else { (theme::p().key_cell, theme::p().key_dot) };
                 painter.rect_filled(c, rounding, fill);
-                painter.circle_filled(c.center(), (c.width().min(c.height()) * 0.24).clamp(2.5, 6.0), dot);
+                let r = (c.width().min(c.height()) * 0.26).clamp(2.5, 6.5);
+                easing_glyph(&painter, c.center(), r, tracks.easing_at(f).unwrap_or_default(), dot);
                 if pointer.is_some_and(|p| c.expand(1.0).contains(p)) {
                     hovered = Some((*id, f));
                 }
@@ -487,6 +488,13 @@ impl Timeline {
         let tail = Rect::from_min_max(Pos2::new(g.x(len).max(grid.left()), grid.top()), grid.max);
         painter.rect_filled(tail, 0.0, Color32::from_black_alpha(if theme::is_light() { 28 } else { 90 }));
         painter.line_segment([Pos2::new(g.x(len), grid.top()), Pos2::new(g.x(len), grid.bottom())], Stroke::new(1.5, theme::END_MARKER));
+
+        // подсказка: какой easing у ключа под курсором
+        if let (Some((id, f)), None) = (hovered, self.drag) {
+            if let Some(e) = st.tracks.get(id).and_then(|t| t.easing_at(f)) {
+                resp.clone().on_hover_text_at_pointer(tf("Easing: {}", &[&e.label()]));
+            }
+        }
         hovered
     }
 
@@ -739,6 +747,30 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
 }
 
 /// Скобка onion skin: `[` слева или `]` справа.
+/// Значок easing внутри ключа, как в After Effects: Linear — круг, Ease In — треугольник вправо,
+/// Ease Out — треугольник влево, Ease In-Out — ромб, Step — квадрат.
+fn easing_glyph(painter: &egui::Painter, c: Pos2, r: f32, e: Easing, color: Color32) {
+    let p = |x: f32, y: f32| Pos2::new(c.x + x * r, c.y + y * r);
+    let poly = |pts: Vec<Pos2>| painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+    match e {
+        Easing::Linear => {
+            painter.circle_filled(c, r, color);
+        }
+        Easing::EaseIn => {
+            poly(vec![p(-0.75, -1.0), p(1.0, 0.0), p(-0.75, 1.0)]);
+        }
+        Easing::EaseOut => {
+            poly(vec![p(0.75, -1.0), p(0.75, 1.0), p(-1.0, 0.0)]);
+        }
+        Easing::EaseInOut => {
+            poly(vec![p(0.0, -1.15), p(1.15, 0.0), p(0.0, 1.15), p(-1.15, 0.0)]);
+        }
+        Easing::Step => {
+            painter.rect_filled(Rect::from_center_size(c, Vec2::splat(r * 1.7)), 1.0, color);
+        }
+    }
+}
+
 /// Зазор между ключом и полосой анимации.
 const KEY_GAP: f32 = 2.0;
 
