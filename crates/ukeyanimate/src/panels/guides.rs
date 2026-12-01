@@ -18,6 +18,8 @@ pub enum Axis {
     Horizontal,
 }
 
+/// Настройки вида: общие для всех вкладок.
+#[derive(Clone)]
 pub struct ViewSettings {
     pub rulers: bool,
     pub guides: bool,

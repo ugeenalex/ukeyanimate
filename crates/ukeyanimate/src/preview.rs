@@ -64,6 +64,11 @@ impl Preview {
         self.open = open;
     }
 
+    /// Перерисовать при следующем показе (например, сменился документ).
+    pub fn invalidate(&mut self) {
+        self.key = None;
+    }
+
     fn refresh(&mut self, ctx: &egui::Context, doc: &Document, tex: &mut TextureCache) {
         let c = doc.project.canvas;
         // `edits` растёт и при перетаскивании, `revision` — только на шагах истории

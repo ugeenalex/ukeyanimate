@@ -11,6 +11,7 @@ mod jobs;
 mod panels;
 mod preview;
 mod settings;
+mod tabs;
 mod textures;
 mod theme;
 mod util;
@@ -28,6 +29,7 @@ fn main() -> eframe::Result {
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon-256.png")).unwrap_or_default()),
         ..Default::default()
     };
-    let open = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    // все файлы из командной строки открываются во вкладках
+    let open: Vec<std::path::PathBuf> = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();
     eframe::run_native("UKeyAnimate", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, open)))))
 }

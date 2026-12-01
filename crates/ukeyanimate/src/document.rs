@@ -108,9 +108,18 @@ impl Document {
         self.path.as_deref().and_then(Path::parent)
     }
 
+    /// Имя файла или «Без имени».
+    pub fn name(&self) -> String {
+        self.path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr("Без имени").into())
+    }
+
     pub fn title(&self) -> String {
-        let name = self.path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr("Без имени").into());
-        format!("{}{} — UKeyAnimate", if self.dirty { "• " } else { "" }, name)
+        format!("{}{} — UKeyAnimate", if self.dirty { "• " } else { "" }, self.name())
+    }
+
+    /// Новый документ, в котором ещё ничего не сделано: его можно заменить открытым файлом.
+    pub fn is_pristine(&self) -> bool {
+        self.path.is_none() && !self.dirty && self.project.rig.parts.is_empty()
     }
 
     // ---------- история ----------

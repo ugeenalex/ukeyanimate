@@ -44,6 +44,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Открыть…   Ctrl+O", "Open…   Ctrl+O"),
     ("Сохранить   Ctrl+S", "Save   Ctrl+S"),
     ("Сохранить как…", "Save as…"),
+    ("Закрыть вкладку   Ctrl+W", "Close tab   Ctrl+W"),
+    ("Новая вкладка (Ctrl+N)", "New tab (Ctrl+N)"),
     ("Импорт спрайтов…", "Import sprites…"),
     ("Перезагрузить изображения", "Reload images"),
     ("После правки PNG во внешнем редакторе", "After editing PNGs in another app"),

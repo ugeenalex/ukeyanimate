@@ -13,6 +13,7 @@ use crate::panels::timeline::{self, Timeline, TimelineAction};
 use crate::panels::viewport::{Onion, Viewport};
 use crate::preview::Preview;
 use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
+use crate::tabs::{self, Slot, Tab, TabAction, TabInfo};
 use crate::textures::TextureCache;
 use crate::{theme, widgets};
 use ukey_core::export::ExportLayout;
@@ -28,6 +29,9 @@ const SC_GUIDES: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Ke
 const SC_SNAP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Semicolon);
 const SC_EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 const SC_SELECT_ALL: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::A);
+const SC_CLOSE_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
+const SC_NEXT_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Tab);
+const SC_PREV_TAB: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Tab);
 
 const SIDE_W: f32 = 260.0;
 
@@ -39,12 +43,19 @@ struct ExportDialog {
 }
 
 pub struct App {
+    // ---- активная вкладка (остальные припаркованы в `tabs`) ----
     doc: Document,
     textures: TextureCache,
     viewport: Viewport,
     timeline: Timeline,
-    onion: Onion,
     inspector: InspectorState,
+    // ---- общее для всех вкладок ----
+    tabs: Vec<Slot>,
+    active: usize,
+    next_tab_id: u64,
+    /// Вкладка, из которой запущен текущий фоновый диалог: результат применяется к ней.
+    job_tab: Option<u64>,
+    onion: Onion,
     settings: Settings,
     preview: Preview,
     jobs: Jobs,
@@ -61,7 +72,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Vec<PathBuf>) -> Self {
         let settings = Settings::load();
         theme::apply(&cc.egui_ctx, settings.theme == ThemeKind::Light);
         crate::i18n::set(settings.language);
@@ -72,8 +83,12 @@ impl App {
             textures: TextureCache::default(),
             viewport: Viewport::default(),
             timeline: Timeline::default(),
-            onion: Onion::default(),
             inspector: InspectorState::default(),
+            tabs: vec![Slot { id: 0, parked: None }],
+            active: 0,
+            next_tab_id: 1,
+            job_tab: None,
+            onion: Onion::default(),
             settings,
             preview: Preview::default(),
             jobs: Jobs::new(cc.egui_ctx.clone()),
@@ -86,7 +101,7 @@ impl App {
             last_title: String::new(),
             about: About::new(&cc.egui_ctx),
         };
-        if let Some(p) = open {
+        for p in open {
             app.open_path(p);
         }
         app
@@ -100,40 +115,125 @@ impl App {
         self.status = Some((msg.into(), true));
     }
 
-    // ---------- файлы ----------
+    // ---------- вкладки ----------
 
-    /// Действие, которое может потерять несохранённые изменения.
-    fn request(&mut self, after: After) {
+    /// Забирает активную вкладку из полей `App` (поля остаются пустыми).
+    fn take_active(&mut self) -> Box<Tab> {
+        let tab = Box::new(Tab {
+            doc: std::mem::take(&mut self.doc),
+            textures: std::mem::take(&mut self.textures),
+            viewport: std::mem::take(&mut self.viewport),
+            timeline: std::mem::take(&mut self.timeline),
+            inspector: std::mem::take(&mut self.inspector),
+        });
+        // настройки вида общие — остаются в App
+        self.viewport.settings = tab.viewport.settings.clone();
+        tab
+    }
+
+    /// Делает вкладку активной. Настройки вида (линейки, привязка) общие для всех вкладок.
+    fn put_active(&mut self, tab: Box<Tab>) {
+        let settings = self.viewport.settings.clone();
+        let Tab { doc, textures, viewport, timeline, inspector } = *tab;
+        (self.doc, self.textures, self.viewport, self.timeline, self.inspector) = (doc, textures, viewport, timeline, inspector);
+        self.viewport.settings = settings;
+        self.preview.invalidate();
+        self.seen_revision = u64::MAX;
+    }
+
+    fn switch_to(&mut self, i: usize) {
+        if i == self.active || i >= self.tabs.len() {
+            return;
+        }
+        let current = self.take_active();
+        self.tabs[self.active].parked = Some(current);
+        let next = self.tabs[i].parked.take().expect("у неактивной вкладки есть содержимое");
+        self.active = i;
+        self.put_active(next);
+    }
+
+    fn tab_index(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|s| s.id == id)
+    }
+
+    /// Открывает документ в новой вкладке (или на месте пустой «Без имени»).
+    fn add_tab(&mut self, doc: Document) {
+        if self.doc.is_pristine() {
+            self.put_active(Box::new(Tab { doc, ..Tab::default() }));
+            return;
+        }
+        let current = self.take_active();
+        self.tabs[self.active].parked = Some(current);
+        self.tabs.push(Slot { id: self.next_tab_id, parked: None });
+        self.next_tab_id += 1;
+        self.active = self.tabs.len() - 1;
+        self.put_active(Box::new(Tab { doc, ..Tab::default() }));
+    }
+
+    /// Закрывает вкладку; если в ней есть несохранённое — сначала спрашивает.
+    fn close_tab(&mut self, i: usize) {
+        self.switch_to(i);
+        let id = self.tabs[self.active].id;
         if self.doc.dirty {
-            self.pending = Some(after);
+            self.pending = Some(After::CloseTab(id));
         } else {
-            self.run(after);
+            self.remove_active();
         }
     }
+
+    fn remove_active(&mut self) {
+        if self.tabs.len() == 1 {
+            // последняя вкладка не исчезает, а становится пустой
+            self.put_active(Box::default());
+            return;
+        }
+        self.tabs.remove(self.active);
+        self.active = self.active.min(self.tabs.len() - 1);
+        let next = self.tabs[self.active].parked.take().expect("у неактивной вкладки есть содержимое");
+        self.put_active(next);
+    }
+
+    fn tab_infos(&self) -> Vec<TabInfo> {
+        self.tabs.iter().map(|s| TabInfo::of(s.parked.as_ref().map_or(&self.doc, |t| &t.doc))).collect()
+    }
+
+    // ---------- файлы ----------
 
     fn run(&mut self, after: After) {
         match after {
             After::Nothing => {}
-            After::New => self.replace_doc(Document::default()),
-            After::Open => self.jobs.pick_open(self.doc.dir()),
-            After::Quit => self.allow_close = true,
+            After::CloseTab(id) => {
+                if self.tab_index(id) == Some(self.active) {
+                    self.remove_active();
+                }
+            }
+            After::Quit => {
+                // по очереди спрашиваем про каждую вкладку с несохранённым
+                let dirty = self.tabs.iter().position(|s| s.parked.as_ref().map_or(self.doc.dirty, |t| t.doc.dirty));
+                match dirty {
+                    Some(i) => {
+                        self.switch_to(i);
+                        self.pending = Some(After::Quit);
+                    }
+                    None => self.allow_close = true,
+                }
+            }
         }
     }
 
     fn open_path(&mut self, path: PathBuf) {
+        // уже открыт — просто переходим на его вкладку
+        let same = |d: &Document| d.path.as_deref().is_some_and(|p| p == path);
+        if let Some(i) = self.tabs.iter().position(|s| s.parked.as_ref().map_or(same(&self.doc), |t| same(&t.doc))) {
+            return self.switch_to(i);
+        }
         match Document::open(&path) {
             Ok(doc) => {
-                self.replace_doc(doc);
+                self.add_tab(doc);
                 self.info(tf("Открыт {}", &[&(path.display())]));
             }
             Err(e) => self.error(tf("Ошибка открытия: {}", &[&t_err(&e)])),
         }
-    }
-
-    fn replace_doc(&mut self, doc: Document) {
-        self.doc = doc;
-        self.textures.clear();
-        self.viewport.reset_camera();
     }
 
     /// Сохраняет; если пути нет — открывает диалог, а `after` выполнится после выбора файла.
@@ -246,6 +346,12 @@ impl App {
     }
 
     fn handle_job(&mut self, r: JobResult) {
+        // диалог запускался из определённой вкладки — результат относится к ней
+        if let Some(i) = self.job_tab.take().and_then(|id| self.tab_index(id)) {
+            if !matches!(r, JobResult::OpenPicked(_) | JobResult::ExportDone(_)) {
+                self.switch_to(i);
+            }
+        }
         match r {
             JobResult::OpenPicked(Some(p)) => self.open_path(p),
             JobResult::SavePicked(Some(p), after) => {
@@ -292,10 +398,20 @@ impl App {
             self.save(false, After::Nothing);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_OPEN)) {
-            self.request(After::Open);
+            self.jobs.pick_open(self.doc.dir());
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_NEW)) {
-            self.request(After::New);
+            self.add_tab(Document::default());
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_CLOSE_TAB)) {
+            self.close_tab(self.active);
+        }
+        let n = self.tabs.len();
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_PREV_TAB)) {
+            self.switch_to((self.active + n - 1) % n);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_NEXT_TAB)) {
+            self.switch_to((self.active + 1) % n);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_EXPORT)) {
             self.open_export();
@@ -391,16 +507,19 @@ impl App {
             ui.add_space(4.0);
             ui.menu_button(tr("Файл"), |ui| {
                 if ui.button(tr("Новый   Ctrl+N")).clicked() {
-                    self.request(After::New);
+                    self.add_tab(Document::default());
                 }
                 if ui.button(tr("Открыть…   Ctrl+O")).clicked() {
-                    self.request(After::Open);
+                    self.jobs.pick_open(self.doc.dir());
                 }
                 if ui.button(tr("Сохранить   Ctrl+S")).clicked() {
                     self.save(false, After::Nothing);
                 }
                 if ui.button(tr("Сохранить как…")).clicked() {
                     self.save(true, After::Nothing);
+                }
+                if ui.button(tr("Закрыть вкладку   Ctrl+W")).clicked() {
+                    self.close_tab(self.active);
                 }
                 ui.separator();
                 if ui.button(tr("Импорт спрайтов…")).clicked() {
@@ -566,10 +685,12 @@ impl eframe::App for App {
             self.handle_job(r);
         }
 
-        // закрытие окна с несохранёнными изменениями
-        if ctx.input(|i| i.viewport().close_requested()) && self.doc.dirty && !self.allow_close {
+        // закрытие окна: про каждую вкладку с несохранённым спросим по очереди
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(After::Quit);
+            if self.pending.is_none() {
+                self.run(After::Quit);
+            }
         }
 
         self.shortcuts(&ctx);
@@ -580,6 +701,15 @@ impl eframe::App for App {
 
         let bar = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin::symmetric(8, 4));
         egui::Panel::top("menu").frame(bar).show(ui, |ui| self.menu(ui));
+        let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 });
+        let infos = self.tab_infos();
+        let tab_action = egui::Panel::top("tabs").frame(strip).show(ui, |ui| tabs::bar(ui, &infos, self.active)).inner;
+        match tab_action {
+            Some(TabAction::Select(i)) => self.switch_to(i),
+            Some(TabAction::Close(i)) => self.close_tab(i),
+            Some(TabAction::New) => self.add_tab(Document::default()),
+            None => {}
+        }
 
         let side = egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 8 });
 
@@ -631,6 +761,10 @@ impl eframe::App for App {
         }
         if self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // запомнить, из какой вкладки открыт фоновый диалог
+        if self.jobs.busy && self.job_tab.is_none() {
+            self.job_tab = Some(self.tabs[self.active].id);
         }
 
         // масштаб интерфейса меняется и из меню, и горячими клавишами egui — сохраняем любое изменение

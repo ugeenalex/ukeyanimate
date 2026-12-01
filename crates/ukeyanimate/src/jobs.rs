@@ -16,8 +16,9 @@ use ukey_core::{PartId, Project};
 #[derive(Clone, Debug)]
 pub enum After {
     Nothing,
-    New,
-    Open,
+    /// Закрыть вкладку с этим id.
+    CloseTab(u64),
+    /// Закрыть программу (после вопросов про все несохранённые вкладки).
     Quit,
 }
 

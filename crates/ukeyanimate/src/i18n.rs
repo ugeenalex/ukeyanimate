@@ -146,6 +146,10 @@ mod tests {
                     if !lit.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё')) || keep.contains(&lit) {
                         continue;
                     }
+                    // внутренние сообщения о невозможных ситуациях пользователь не видит
+                    if before.ends_with("expect(") {
+                        continue;
+                    }
                     let wrapped = before.ends_with("tr(") || before.ends_with("tf(");
                     if !wrapped {
                         problems.push(format!("{}: не через tr(): {lit}", f.display()));

@@ -21,6 +21,7 @@ pub const IMAGE: ImageSource<'static> = egui::include_image!("../assets/icons/ph
 pub const TRASH: ImageSource<'static> = egui::include_image!("../assets/icons/trash.svg");
 pub const DUPLICATE: ImageSource<'static> = egui::include_image!("../assets/icons/copy-plus.svg");
 pub const PLUS: ImageSource<'static> = egui::include_image!("../assets/icons/plus.svg");
+pub const CLOSE: ImageSource<'static> = egui::include_image!("../assets/icons/x.svg");
 pub const HOME: ImageSource<'static> = egui::include_image!("../assets/icons/focus-centered.svg");
 pub const ONION: ImageSource<'static> = egui::include_image!("../assets/icons/layers-subtract.svg");
 pub const BASE: ImageSource<'static> = egui::include_image!("../assets/icons/template.svg");
