@@ -113,4 +113,48 @@ mod tests {
             assert_eq!(ru.matches("{}").count(), en.matches("{}").count(), "{ru}");
         }
     }
+
+    /// Каждая `tr("…")`/`tf("…")` в коде есть в словаре, и нет русских строк мимо перевода.
+    #[test]
+    fn every_ui_string_translated() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let keys: std::collections::HashSet<&str> = crate::en::PAIRS.iter().map(|(ru, _)| *ru).collect();
+        // строки, которые намеренно не переводятся
+        let keep = ["Язык / Language", "Русский", "нет поля version"];
+        let mut problems = Vec::new();
+        // словарь и сам модуль перевода (его тесты) не проверяем
+        for f in files.iter().filter(|f| !f.ends_with("en.rs") && !f.ends_with("i18n.rs")) {
+            let src = std::fs::read_to_string(f).unwrap();
+            for line in src.lines().map(str::trim_start).filter(|l| !l.starts_with("//")) {
+                let mut rest = line;
+                while let Some(start) = rest.find('"') {
+                    let before = &rest[..start];
+                    let Some(len) = rest[start + 1..].find('"') else { break };
+                    let lit = &rest[start + 1..start + 1 + len];
+                    rest = &rest[start + len + 2..];
+                    if !lit.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё')) || keep.contains(&lit) {
+                        continue;
+                    }
+                    let wrapped = before.ends_with("tr(") || before.ends_with("tf(");
+                    if !wrapped {
+                        problems.push(format!("{}: не через tr(): {lit}", f.display()));
+                    } else if !keys.contains(lit) {
+                        problems.push(format!("{}: нет в словаре: {lit}", f.display()));
+                    }
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
 }

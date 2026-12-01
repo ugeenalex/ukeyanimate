@@ -6,11 +6,11 @@ use glam::Vec2;
 use ukey_core::{Effect, PartId};
 
 use crate::document::{Document, FxTab};
+use crate::i18n::{tf, tr};
 use crate::icons;
 use crate::textures::TextureCache;
 use crate::theme;
 use crate::widgets::{self, row};
-use crate::i18n::tr;
 
 const LIST_W: f32 = 240.0;
 const SETTINGS_W: f32 = 400.0;
@@ -48,29 +48,31 @@ fn set_enabled(e: &mut Effect, tab: FxTab, on: bool) {
     }
 }
 
-/// Делает checkpoint один раз на начало правки виджета.
-fn track(doc: &mut Document, r: &egui::Response) {
-    if r.drag_started() || r.gained_focus() {
-        doc.checkpoint();
-    }
-}
-
 pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
     doc.fx_panel_visible = true;
     let id = doc.selected.filter(|id| doc.selection.len() == 1 && doc.project.rig.parts.contains_key(*id));
     let Some(id) = id else {
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, tr("Выберите слой или папку, чтобы настроить эффекты"), theme::body(), theme::p().text_weak);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            tr("Выберите слой или папку, чтобы настроить эффекты"),
+            theme::body(),
+            theme::p().text_weak,
+        );
         return;
     };
 
     let inner = rect.shrink2(egui::vec2(10.0, 8.0));
     let list_rect = Rect::from_min_size(inner.min, egui::vec2(LIST_W, inner.height()));
-    let settings_rect = Rect::from_min_size(egui::pos2(list_rect.right() + 12.0, inner.top()), egui::vec2(SETTINGS_W.min(inner.right() - list_rect.right() - 12.0).max(120.0), inner.height()));
+    let settings_rect = Rect::from_min_size(
+        egui::pos2(list_rect.right() + 12.0, inner.top()),
+        egui::vec2(SETTINGS_W.min(inner.right() - list_rect.right() - 12.0).max(120.0), inner.height()),
+    );
 
     // список эффектов
     ui.painter().rect_filled(list_rect, 6.0, theme::p().panel);
     let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect.shrink(6.0)));
-    list.label(egui::RichText::new(crate::i18n::tf("Эффекты: {}", &[&(doc.project.rig.parts[id].name)])).font(theme::title()));
+    list.label(egui::RichText::new(tf("Эффекты: {}", &[&(doc.project.rig.parts[id].name)])).font(theme::title()));
     list.add_space(4.0);
     egui::ScrollArea::vertical().id_salt("fx-list").auto_shrink([false, false]).show(&mut list, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -79,10 +81,20 @@ pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
             let on = enabled(&e, tab);
             let selected = doc.fx_tab == tab;
             let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::click());
-            let bg = if selected { theme::p().selection } else if resp.hovered() { theme::p().row_hover } else { Color32::TRANSPARENT };
+            let bg = if selected {
+                theme::p().selection
+            } else if resp.hovered() {
+                theme::p().row_hover
+            } else {
+                Color32::TRANSPARENT
+            };
             ui.painter().rect_filled(r, 4.0, bg);
             // галочка — отдельный виджет поверх строки
-            let mut cb = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(r.min + egui::vec2(6.0, 0.0), egui::vec2(24.0, r.height()))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            let mut cb = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(Rect::from_min_size(r.min + egui::vec2(6.0, 0.0), egui::vec2(24.0, r.height())))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
             let mut checked = on;
             if cb.checkbox(&mut checked, "").changed() {
                 doc.checkpoint();
@@ -93,8 +105,7 @@ pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
                     e.gradient = preset(doc, tex, ui.ctx(), id, Vec2::Y);
                 }
                 doc.project.rig.parts[id].effect = e;
-                doc.dirty = true;
-                doc.edits += 1;
+                doc.touch();
                 doc.fx_tab = tab;
             }
             let color = if on { theme::p().text } else { theme::p().text_weak };
@@ -125,16 +136,9 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
     let mut changed = false;
     let slider_w = (ui.available_width() - theme::LABEL_W - 100.0).max(60.0);
     let mut pct = |ui: &mut Ui, name: &str, v: &mut f32, lo: f32, hi: f32, doc: &mut Document| {
-        row(ui, name, |ui| {
-            let mut p = *v * 100.0;
-            ui.spacing_mut().slider_width = slider_w;
-            let r = ui.add(egui::Slider::new(&mut p, lo..=hi).suffix(" %").fixed_decimals(0));
-            track(doc, &r);
-            if r.changed() {
-                *v = p / 100.0;
-                changed = true;
-            }
-        });
+        let r = row(ui, name, |ui| widgets::percent_slider(ui, v, lo..=hi, slider_w));
+        doc.track(&r);
+        changed |= r.changed();
     };
     match tab {
         FxTab::Alpha => pct(ui, tr("Непрозрачность"), &mut e.alpha, 0.0, 100.0, doc),
@@ -151,15 +155,9 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
         }
         FxTab::Blur => {
             ui.label(egui::RichText::new(tr("Действует и на вложенные слои; анимируется ключами в состояниях")).color(theme::p().text_weak));
-            row(ui, tr("Радиус"), |ui| {
-                ui.spacing_mut().slider_width = slider_w;
-                let r = ui.add(egui::Slider::new(&mut e.blur, 0.0..=50.0).suffix(" px").fixed_decimals(1).clamping(egui::SliderClamping::Never));
-                track(doc, &r);
-                if r.changed() {
-                    e.blur = e.blur.max(0.0);
-                    changed = true;
-                }
-            });
+            let r = row(ui, tr("Радиус"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, slider_w));
+            doc.track(&r);
+            changed |= r.changed();
         }
         FxTab::Gradient => {
             ui.label(egui::RichText::new(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте.")).color(theme::p().text_weak));
@@ -184,8 +182,9 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.gradient.affect_children || !has_sprite;
-                let r = ui.add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("тоже затухают")))
-                    .on_hover_text("У папки маска всегда действует на всё содержимое");
+                let r = ui
+                    .add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("тоже затухают")))
+                    .on_hover_text(tr("У папки маска всегда действует на всё содержимое"));
                 if r.changed() {
                     doc.checkpoint();
                     e.gradient.affect_children = v;
@@ -197,7 +196,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 row(ui, name, |ui| {
                     for (c, pre) in [(&mut v.x, "X"), (&mut v.y, "Y")] {
                         let r = widgets::num(ui, c, pre, "", 0.5, 1);
-                        track(doc, &r);
+                        doc.track(&r);
                         changed |= r.changed();
                     }
                 });
@@ -215,12 +214,12 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             });
             row(ui, tr("Направление"), |ui| {
                 let r = angle_dial(ui, &mut e.shadow.angle);
-                track(doc, &r);
+                doc.track(&r);
                 changed |= r.changed();
                 let mut deg = e.shadow.angle.to_degrees().rem_euclid(360.0);
                 ui.spacing_mut().slider_width = (slider_w - 48.0).max(40.0);
                 let r = ui.add(egui::Slider::new(&mut deg, 0.0..=360.0).suffix("°").fixed_decimals(0));
-                track(doc, &r);
+                doc.track(&r);
                 if r.changed() {
                     e.shadow.angle = deg.to_radians();
                     changed = true;
@@ -229,8 +228,9 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.shadow.children || !has_sprite;
-                let r = ui.add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("тоже отбрасывают")))
-                    .on_hover_text("Выключите, чтобы тень была только от самого слоя. У папки тень всегда от содержимого");
+                let r = ui
+                    .add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("тоже отбрасывают")))
+                    .on_hover_text(tr("Выключите, чтобы тень была только от самого слоя. У папки тень всегда от содержимого"));
                 if r.changed() {
                     doc.checkpoint();
                     e.shadow.children = v;
@@ -238,30 +238,24 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 }
             });
             row(ui, tr("Обрезка"), |ui| {
-                let r = ui.checkbox(&mut e.shadow.clip, tr("по слоям ниже"))
-                    .on_hover_text("Тень видна только поверх того, что нарисовано под ней (ниже по Z), за краем — пропадает");
+                let r = ui
+                    .checkbox(&mut e.shadow.clip, tr("по слоям ниже"))
+                    .on_hover_text(tr("Тень видна только поверх того, что нарисовано под ней (ниже по Z), за краем — пропадает"));
                 if r.changed() {
                     doc.checkpoint();
                     changed = true;
                 }
             });
             for (name, v, hi) in [(tr("Расстояние"), &mut e.shadow.distance, 100.0), (tr("Размытие"), &mut e.shadow.blur, 50.0)] {
-                row(ui, name, |ui| {
-                    ui.spacing_mut().slider_width = slider_w;
-                    let r = ui.add(egui::Slider::new(v, 0.0..=hi).suffix(" px").fixed_decimals(0).clamping(egui::SliderClamping::Never));
-                    track(doc, &r);
-                    if r.changed() {
-                        *v = v.max(0.0);
-                        changed = true;
-                    }
-                });
+                let r = row(ui, name, |ui| widgets::px_slider(ui, v, hi, 0, slider_w));
+                doc.track(&r);
+                changed |= r.changed();
             }
         }
     }
     if changed {
         doc.project.rig.parts[id].effect = e;
-        doc.dirty = true;
-        doc.edits += 1;
+        doc.touch();
     }
 }
 
@@ -305,5 +299,5 @@ fn angle_dial(ui: &mut Ui, angle: &mut f32) -> egui::Response {
     let tip = c + egui::vec2(angle.cos(), angle.sin()) * (r - 3.0);
     p.line_segment([c, tip], egui::Stroke::new(2.0, theme::p().text));
     p.circle_filled(tip, 2.5, theme::p().text);
-    resp.on_hover_text("Куда падает тень (Shift — шаг 15°)")
+    resp.on_hover_text(tr("Куда падает тень (Shift — шаг 15°)"))
 }

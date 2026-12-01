@@ -5,10 +5,10 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
 use ukey_core::PartId;
 
 use crate::document::Document;
+use crate::i18n::{tf, tr};
 use crate::icons;
 use crate::theme;
 use crate::widgets::icon_toggle;
-use crate::i18n::tr;
 
 /// Изменение из строки; применяется после прохода по всем строкам.
 pub enum RowAction {
@@ -84,7 +84,8 @@ pub fn header(ui: &mut Ui, doc: &Document, title: &str, o: RowOptions, acts: &mu
     }
     if o.lock {
         let mut c = cell(ui, rect, 1, o);
-        if icon_toggle(&mut c, if all_locked { icons::LOCK } else { icons::LOCK_OPEN }, all_locked, tr("Закрепить/открепить все")).clicked() {
+        if icon_toggle(&mut c, if all_locked { icons::LOCK } else { icons::LOCK_OPEN }, all_locked, tr("Закрепить/открепить все")).clicked()
+        {
             acts.extend(ids.iter().map(|id| RowAction::Lock(*id, !all_locked)));
         }
     }
@@ -176,7 +177,8 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     i += 1;
     if o.lock {
         let mut c = cell(ui, rect, i, o);
-        if icon_toggle(&mut c, if locked { icons::LOCK } else { icons::LOCK_OPEN }, locked, tr("Закрепить: нельзя выбрать и двигать во вьюпорте")).clicked() {
+        if icon_toggle(&mut c, if locked { icons::LOCK } else { icons::LOCK_OPEN }, locked, tr("Закрепить: нельзя выбрать и двигать во вьюпорте")).clicked()
+        {
             acts.push(RowAction::Lock(id, !locked));
         }
         i += 1;
@@ -185,7 +187,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let mut rgb = [r, g, b];
     c.scope(|ui| {
         ui.spacing_mut().interact_size = egui::vec2(14.0, 14.0);
-        if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Цвет слоя").changed() {
+        if ui.color_edit_button_srgb(&mut rgb).on_hover_text(tr("Цвет слоя")).changed() {
             acts.push(RowAction::Color(id, rgb));
         }
     });
@@ -202,7 +204,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
             if let Some(p) = ui.ctx().pointer_interact_pos() {
                 let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("layer-dnd"));
                 let n = if selected { doc.selected_roots().len() } else { 1 };
-                let label = if n > 1 { crate::i18n::tf("{} слоёв", &[&n]) } else { part.name.clone() };
+                let label = if n > 1 { tf("{} слоёв", &[&n]) } else { part.name.clone() };
                 ui.ctx().layer_painter(layer).text(p + egui::vec2(12.0, 4.0), egui::Align2::LEFT_TOP, label, crate::theme::body(), theme::p().text);
             }
         }
@@ -277,8 +279,7 @@ pub fn apply(ui: &Ui, doc: &mut Document, acts: Vec<RowAction>) {
                 // свёртка — вид, а не правка: без шага истории
                 let p = &mut doc.project.rig.parts[id];
                 p.collapsed = !p.collapsed;
-                doc.dirty = true;
-                doc.edits += 1;
+                doc.touch();
             }
         }
     }

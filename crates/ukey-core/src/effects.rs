@@ -205,7 +205,6 @@ impl Effect {
         (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && a.blur < 1e-3 && !self.gradient.on && !self.shadow.on
     }
 
-
     /// Активные значения плюс смещение ключей состояния.
     pub fn with(&self, off: &FxOffset) -> Effect {
         let a = self.active();

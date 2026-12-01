@@ -1,37 +1,35 @@
 //! Окно предпросмотра: текущий кадр, отрисованный тем же CPU-рендером, что и экспорт.
 //! Здесь видно итоговый результат, включая эффекты, которые во вьюпорте показаны условно.
 
-use std::collections::BTreeSet;
-
 use glam::{Affine2, Vec2};
-use ukey_core::export::{render_items, state_bounds, SpriteLib};
+use ukey_core::export::{render_items, state_bounds};
 
-use crate::document::{load_sprite_lib, Document};
-use crate::textures::used_sprites;
+use crate::document::Document;
+use crate::i18n::{tf, tr};
+use crate::textures::{used_sprites, TextureCache};
 use crate::theme;
-use crate::i18n::tr;
+
+/// По чему понимаем, что кадр надо перерисовать: номер правки, состояние, кадр, режим и размер холста.
+type FrameKey = (u64, Option<usize>, u32, bool, [u32; 4]);
 
 #[derive(Default)]
 pub struct Preview {
     pub open: bool,
     tex: Option<egui::TextureHandle>,
-    /// По чему понимаем, что кадр надо перерисовать.
-    key: Option<(u64, Option<usize>, u32, bool, u32)>,
-    lib: SpriteLib,
-    lib_keys: BTreeSet<String>,
+    key: Option<FrameKey>,
     size: [u32; 2],
     checker: bool,
 }
 
 impl Preview {
-    pub fn ui(&mut self, ctx: &egui::Context, doc: &Document) {
+    pub fn ui(&mut self, ctx: &egui::Context, doc: &Document, tex: &mut TextureCache) {
         if !self.open {
             // окно закрыто — не держим картинки в памяти
             self.tex = None;
             self.key = None;
             return;
         }
-        self.refresh(ctx, doc);
+        self.refresh(ctx, doc, tex);
 
         let mut open = self.open;
         let screen = ctx.content_rect();
@@ -43,7 +41,7 @@ impl Preview {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(crate::i18n::tf("{}×{} · кадр {}", &[&(self.size[0]), &(self.size[1]), &(doc.frame + 1)])).color(theme::p().text_weak));
+                    ui.label(egui::RichText::new(tf("{}×{} · кадр {}", &[&(self.size[0]), &(self.size[1]), &(doc.frame + 1)])).color(theme::p().text_weak));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.checkbox(&mut self.checker, tr("шахматка"));
                     });
@@ -66,37 +64,29 @@ impl Preview {
         self.open = open;
     }
 
-    fn refresh(&mut self, ctx: &egui::Context, doc: &Document) {
-        let key = (doc.revision, doc.state, doc.frame, doc.project.export_canvas, doc.project.canvas.width ^ (doc.project.canvas.height << 16));
+    fn refresh(&mut self, ctx: &egui::Context, doc: &Document, tex: &mut TextureCache) {
+        let c = doc.project.canvas;
+        // `edits` растёт и при перетаскивании, `revision` — только на шагах истории
+        let key = (doc.edits, doc.state, doc.frame, doc.project.export_canvas, [c.width, c.height, c.origin.x.to_bits(), c.origin.y.to_bits()]);
         if self.key == Some(key) {
             return;
         }
         self.key = Some(key);
-
-        // библиотеку спрайтов перечитываем только при смене набора файлов
-        let keys: BTreeSet<String> = used_sprites(&doc.project.rig).into_iter().map(str::to_owned).collect();
-        if keys != self.lib_keys {
-            self.lib = load_sprite_lib(&doc.project, doc.dir());
-            self.lib_keys = keys;
-        }
+        let lib = tex.cpu_lib(doc.dir(), used_sprites(&doc.project.rig));
 
         let rig = &doc.project.rig;
         let state = doc.current_state();
-        let c = doc.project.canvas;
         let (w, h, view) = if doc.project.export_canvas {
             (c.width, c.height, Affine2::from_translation(-c.world_min()))
         } else {
             let frames = state.map_or(1, |s| s.length);
-            match state_bounds(rig, doc.state, frames, &self.lib) {
-                Some((min, max)) => {
-                    let pad = Vec2::splat(2.0);
-                    let size = max - min + pad * 2.0;
-                    (size.x as u32, size.y as u32, Affine2::from_translation(pad - min))
-                }
-                None => {
-                    self.tex = None;
-                    return;
-                }
+            if let Some((min, max)) = state_bounds(rig, doc.state, frames, lib) {
+                let pad = Vec2::splat(2.0);
+                let size = max - min + pad * 2.0;
+                (size.x as u32, size.y as u32, Affine2::from_translation(pad - min))
+            } else {
+                self.tex = None;
+                return;
             }
         };
         // огромный холст в окне не нужен: ограничиваем, чтобы не тормозить воспроизведение
@@ -106,7 +96,7 @@ impl Preview {
         let view = Affine2::from_scale(Vec2::splat(k)) * view;
 
         let items = rig.evaluate(state, doc.frame as f32);
-        let img = render_items(&items, &self.lib, view, rw, rh);
+        let img = render_items(&items, lib, view, rw, rh);
         let color = egui::ColorImage::from_rgba_unmultiplied([rw as usize, rh as usize], img.as_raw());
         match &mut self.tex {
             Some(t) => t.set(color, egui::TextureOptions::LINEAR),

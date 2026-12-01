@@ -6,13 +6,13 @@ use ukey_core::{Easing, PartId};
 
 use super::fx_panel;
 use super::layer_row::{self, RowAction, RowOptions};
-use crate::textures::TextureCache;
 use super::viewport::Onion;
 use crate::document::{Document, MAX_FRAME};
+use crate::i18n::{tf, tr};
 use crate::icons;
+use crate::textures::TextureCache;
 use crate::theme;
 use crate::widgets;
-use crate::i18n::tr;
 
 const NAME_W: f32 = 290.0;
 const RULER_H: f32 = 28.0;
@@ -23,11 +23,6 @@ const MIN_FRAME_W: f32 = 6.0;
 const MAX_FRAME_W: f32 = 40.0;
 /// Сколько пустых кадров показывать за последним используемым.
 const TAIL: u32 = 10;
-
-const END_COLOR: Color32 = Color32::from_rgb(90, 160, 255);
-const ONION_BEFORE: Color32 = Color32::from_rgb(90, 140, 255);
-const ONION_AFTER: Color32 = Color32::from_rgb(80, 210, 140);
-const PLAYHEAD: Color32 = Color32::from_rgb(235, 72, 60);
 
 /// Сетка после раскладки: прямоугольник, отклик, ключ под курсором.
 type GridInfo = (Rect, egui::Response, Option<(PartId, u32)>);
@@ -42,11 +37,16 @@ pub enum TimelineAction {
 enum Drag {
     Scrub,
     /// Выделенные ключи: исходный кадр захваченного ключа и текущий кадр под курсором.
-    Keys { from: u32, to: u32 },
+    Keys {
+        from: u32,
+        to: u32,
+    },
     End,
     OnionBefore,
     OnionAfter,
-    Scrollbar { grab: f32 },
+    Scrollbar {
+        grab: f32,
+    },
 }
 
 pub struct Timeline {
@@ -91,7 +91,7 @@ impl Timeline {
         // подстраивается под содержимое и «уезжает» при каждой перерисовке
         let rest = (ui.max_rect().bottom() - ui.cursor().top()).max(0.0);
         ui.set_min_height(rest);
-        self.toolbar(ui, doc, onion, preview);
+        Self::toolbar(ui, doc, onion, preview);
         ui.add_space(2.0);
         // дальше блоки стыкуются без промежутков — высоты считаются точно до низа панели
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -128,7 +128,7 @@ impl Timeline {
 
         let ruler_resp = ui.interact(ruler, ui.scope_id().with("tl-ruler"), Sense::click_and_drag());
         if si.is_some() {
-            self.draw_ruler(ui, ruler, geo, doc, onion);
+            Self::draw_ruler(ui, ruler, geo, doc, onion);
         } else {
             ui.painter().rect_filled(ruler, 0.0, theme::p().panel);
             ui.painter().line_segment([ruler.left_bottom(), ruler.right_bottom()], Stroke::new(1.0, theme::p().separator));
@@ -164,7 +164,13 @@ impl Timeline {
                     let r = ui.interact(free, ui.scope_id().with("tl-root-drop"), Sense::hover());
                     if r.dnd_hover_payload::<PartId>().is_some() {
                         ui.painter().rect_stroke(free.shrink(2.0), 3.0, Stroke::new(1.5, theme::p().accent), egui::StrokeKind::Inside);
-                        ui.painter().text(free.center_top() + Vec2::new(0.0, 14.0), egui::Align2::CENTER_CENTER, tr("в корень"), theme::body(), theme::p().text_weak);
+                        ui.painter().text(
+                            free.center_top() + Vec2::new(0.0, 14.0),
+                            egui::Align2::CENTER_CENTER,
+                            tr("в корень"),
+                            theme::body(),
+                            theme::p().text_weak,
+                        );
                     }
                     if let Some(src) = r.dnd_release_payload::<PartId>() {
                         acts.push(RowAction::Drop(*src, None));
@@ -172,16 +178,15 @@ impl Timeline {
                 }
                 let resp = ui.interact(grid, ui.scope_id().with("tl-grid"), Sense::click_and_drag());
                 // рисуем внутри области прокрутки — она обрезает строки, не влезшие по высоте
-                let hovered = match si {
-                    Some(si) => self.draw_grid(ui, grid, &resp, geo, doc, si, &rows),
-                    None => {
-                        // в эталоне кадров нет — на их месте панель эффектов слоя
-                        ui.painter_at(grid).rect_filled(grid, 0.0, theme::p().grid_bg);
-                        let view = ui.clip_rect().intersect(grid);
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(view));
-                        fx_panel::ui(&mut child, view, doc, tex);
-                        None
-                    }
+                let hovered = if let Some(si) = si {
+                    self.draw_grid(ui, grid, &resp, geo, doc, si, &rows)
+                } else {
+                    // в эталоне кадров нет — на их месте панель эффектов слоя
+                    ui.painter_at(grid).rect_filled(grid, 0.0, theme::p().grid_bg);
+                    let view = ui.clip_rect().intersect(grid);
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(view));
+                    fx_panel::ui(&mut child, view, doc, tex);
+                    None
                 };
                 grid_info = Some((grid, resp, hovered));
             });
@@ -195,13 +200,13 @@ impl Timeline {
         let left = Rect::from_min_size(footer.min, Vec2::new(NAME_W, FOOTER_H));
         let zoom = Rect::from_min_max(Pos2::new(footer.right() - ZOOM_W, footer.top()), footer.max);
         let track = Rect::from_min_max(Pos2::new(ruler.left(), footer.center().y - 5.0), Pos2::new(zoom.left() - 10.0, footer.center().y + 5.0));
-        let action = self.footer_buttons(ui, left, doc);
+        let action = Self::footer_buttons(ui, left, doc);
         self.scrollbar(ui, track, visible as f32 * self.frame_w, grid_w, max_scroll);
         self.zoom_controls(ui, zoom);
 
         if let Some(si) = si {
             let visible_grid = grid.intersect(body_view);
-            self.draw_playhead_line(ui, visible_grid.union(ruler), geo, doc, ruler);
+            Self::draw_playhead_line(ui, visible_grid.union(ruler), geo, doc, ruler);
             self.wheel(ui, ruler.union(visible_grid), &ruler_resp, &grid_resp, max_scroll);
             self.interact(ui, geo, ruler, &ruler_resp, grid, &grid_resp, doc, si, &rows, hovered_key, onion);
         }
@@ -209,8 +214,9 @@ impl Timeline {
         action
     }
 
-    fn footer_buttons(&self, ui: &mut egui::Ui, rect: Rect, doc: &mut Document) -> Option<TimelineAction> {
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    fn footer_buttons(ui: &mut egui::Ui, rect: Rect, doc: &mut Document) -> Option<TimelineAction> {
+        let mut child =
+            ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let ui = &mut child;
         let mut action = None;
         if icons::button(ui, icons::IMAGE, tr("Импорт PNG как частей")).clicked() {
@@ -244,14 +250,14 @@ impl Timeline {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let ui = &mut child;
         let mut pct = self.frame_w / BASE_FRAME_W * 100.0;
-        if widgets::num_w(ui, &mut pct, "", " %", 1.0, 0, 70.0).on_hover_text("Масштаб кадров (Ctrl+колесо)").changed() {
+        if widgets::num_w(ui, &mut pct, "", " %", 1.0, 0, 70.0).on_hover_text(tr("Масштаб кадров (Ctrl+колесо)")).changed() {
             self.frame_w = (pct / 100.0 * BASE_FRAME_W).clamp(MIN_FRAME_W, MAX_FRAME_W);
         }
         ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(40.0);
         ui.add(egui::Slider::new(&mut self.frame_w, MIN_FRAME_W..=MAX_FRAME_W).show_value(false));
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool) {
+    fn toolbar(ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool) {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             let has_state = doc.state.is_some();
@@ -293,19 +299,18 @@ impl Timeline {
             ui.add_enabled_ui(has_state, |ui| {
                 // кадры в интерфейсе — с 1
                 let mut shown = doc.frame + 1;
-                if widgets::int(ui, &mut shown, "", "", 1..=MAX_FRAME + 1, 56.0).on_hover_text("Текущий кадр").changed() {
+                if widgets::int(ui, &mut shown, "", "", 1..=MAX_FRAME + 1, 56.0).on_hover_text(tr("Текущий кадр")).changed() {
                     doc.frame = shown - 1;
                     doc.playing = false;
                 }
             });
-            widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, 76.0).on_hover_text("Кадров в секунду");
+            widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, 76.0).on_hover_text(tr("Кадров в секунду"));
             let secs = doc.frame as f32 / doc.project.fps.max(1) as f32;
             ui.label(egui::RichText::new(format!("{secs:.2} s")).monospace().color(theme::p().text_weak));
             if let Some(st) = doc.current_state() {
-                ui.label(egui::RichText::new(crate::i18n::tf("· {} кадр.", &[&st.length])).color(theme::p().text_weak))
-                    .on_hover_text("Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу");
+                ui.label(egui::RichText::new(tf("· {} кадр.", &[&st.length])).color(theme::p().text_weak))
+                    .on_hover_text(tr("Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу"));
             }
-
         });
     }
 
@@ -321,7 +326,7 @@ impl Timeline {
         }
     }
 
-    fn draw_ruler(&self, ui: &egui::Ui, ruler: Rect, g: Geo, doc: &Document, onion: &Onion) {
+    fn draw_ruler(ui: &egui::Ui, ruler: Rect, g: Geo, doc: &Document, onion: &Onion) {
         let painter = ui.painter_at(ruler);
         painter.rect_filled(ruler, 0.0, theme::p().panel);
         painter.line_segment([ruler.left_bottom(), ruler.right_bottom()], Stroke::new(1.0, theme::p().separator));
@@ -336,7 +341,13 @@ impl Timeline {
             let h = if major { 7.0 } else { 4.0 };
             painter.line_segment([Pos2::new(x, ruler.bottom() - h), Pos2::new(x, ruler.bottom())], Stroke::new(1.0, theme::p().tick));
             if major || f == 0 {
-                painter.text(Pos2::new(x + g.fw * 0.5, ruler.center().y - 2.0), egui::Align2::CENTER_CENTER, n.to_string(), crate::theme::mono(), theme::p().text_weak);
+                painter.text(
+                    Pos2::new(x + g.fw * 0.5, ruler.center().y - 2.0),
+                    egui::Align2::CENTER_CENTER,
+                    n.to_string(),
+                    crate::theme::mono(),
+                    theme::p().text_weak,
+                );
             }
         }
 
@@ -346,44 +357,56 @@ impl Timeline {
             let span = Rect::from_min_max(Pos2::new(g.x(ob.max(0)), ruler.top() + 2.0), Pos2::new(g.x(oa), ruler.bottom() - 2.0));
             painter.rect_filled(span, 2.0, Color32::from_rgba_unmultiplied(80, 160, 200, 28));
             if ob >= 0 {
-                bracket(&painter, g.x(ob), ruler, true, ONION_BEFORE);
+                bracket(&painter, g.x(ob), ruler, true, theme::ONION_BEFORE);
             }
-            bracket(&painter, g.x(oa), ruler, false, ONION_AFTER);
+            bracket(&painter, g.x(oa), ruler, false, theme::ONION_AFTER);
         }
 
         // маркер конца анимации
         let ex = g.x(len);
-        let flag = vec![Pos2::new(ex - 9.0, ruler.top() + 2.0), Pos2::new(ex, ruler.top() + 2.0), Pos2::new(ex, ruler.top() + 15.0), Pos2::new(ex - 9.0, ruler.top() + 11.0)];
-        painter.add(egui::Shape::convex_polygon(flag, END_COLOR, Stroke::NONE));
-        painter.line_segment([Pos2::new(ex, ruler.top() + 2.0), Pos2::new(ex, ruler.bottom())], Stroke::new(1.5, END_COLOR));
+        let flag = vec![
+            Pos2::new(ex - 9.0, ruler.top() + 2.0),
+            Pos2::new(ex, ruler.top() + 2.0),
+            Pos2::new(ex, ruler.top() + 15.0),
+            Pos2::new(ex - 9.0, ruler.top() + 11.0),
+        ];
+        painter.add(egui::Shape::convex_polygon(flag, theme::END_MARKER, Stroke::NONE));
+        painter.line_segment([Pos2::new(ex, ruler.top() + 2.0), Pos2::new(ex, ruler.bottom())], Stroke::new(1.5, theme::END_MARKER));
 
         // головка бегунка
         let px = g.x(doc.frame as i64) + g.fw * 0.5;
         let label = (doc.frame + 1).to_string();
         let w = (label.len() as f32 * 7.5 + 12.0).max(g.fw).max(22.0);
         let head = Rect::from_center_size(Pos2::new(px, ruler.center().y), Vec2::new(w, RULER_H - 6.0));
-        painter.rect_filled(head, 4.0, PLAYHEAD);
+        painter.rect_filled(head, 4.0, theme::PLAYHEAD);
         painter.text(head.center(), egui::Align2::CENTER_CENTER, label, crate::theme::mono(), Color32::WHITE);
     }
 
-    fn draw_playhead_line(&self, ui: &egui::Ui, area: Rect, g: Geo, doc: &Document, ruler: Rect) {
+    fn draw_playhead_line(ui: &egui::Ui, area: Rect, g: Geo, doc: &Document, ruler: Rect) {
         let px = g.x(doc.frame as i64) + g.fw * 0.5;
         if px < ruler.left() || px > ruler.right() {
             return;
         }
         let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("tl-playhead"))).with_clip_rect(area);
-        p.line_segment([Pos2::new(px, ruler.bottom()), Pos2::new(px, area.bottom())], Stroke::new(1.5, PLAYHEAD));
+        p.line_segment([Pos2::new(px, ruler.bottom()), Pos2::new(px, area.bottom())], Stroke::new(1.5, theme::PLAYHEAD));
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_grid(&self, ui: &egui::Ui, grid: Rect, resp: &egui::Response, g: Geo, doc: &Document, si: usize, rows: &[(PartId, usize)]) -> Option<(PartId, u32)> {
+    fn draw_grid(
+        &self,
+        ui: &egui::Ui,
+        grid: Rect,
+        resp: &egui::Response,
+        g: Geo,
+        doc: &Document,
+        si: usize,
+        rows: &[(PartId, usize)],
+    ) -> Option<(PartId, u32)> {
         let painter = ui.painter_at(grid);
         let st = &doc.project.rig.states[si];
         let len = st.length as i64;
         let (first, last) = (g.frame_at(grid.left()) as i64, g.frame_at(grid.right()) as i64 + 1);
-        let pointer = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()) } else { None }
-            .or(resp.interact_pointer_pos())
-            .or(resp.hover_pos());
+        let pointer = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()) } else { None }.or(resp.interact_pointer_pos()).or(resp.hover_pos());
         let mut hovered = None;
 
         painter.rect_filled(grid, 0.0, theme::p().grid_bg);
@@ -409,17 +432,17 @@ impl Timeline {
             // у свёрнутой части — метки ключей скрытых потомков
             let part = &doc.project.rig.parts[*id];
             if part.collapsed && !part.children.is_empty() {
-                let mut hidden: Vec<u32> = st
-                    .tracks
-                    .iter()
-                    .filter(|(p, _)| *p != *id && doc.project.rig.is_ancestor(*id, *p))
-                    .flat_map(|(_, t)| t.key_frames())
-                    .collect();
+                let mut hidden: Vec<u32> =
+                    st.tracks.iter().filter(|(p, _)| *p != *id && doc.project.rig.is_ancestor(*id, *p)).flat_map(|(_, t)| t.key_frames()).collect();
                 hidden.sort_unstable();
                 hidden.dedup();
                 for f in hidden {
                     let cx = g.x(f as i64) + g.fw * 0.5;
-                    painter.rect_filled(Rect::from_center_size(Pos2::new(cx, y + theme::LAYER_H - 7.0), Vec2::new((g.fw - 4.0).max(3.0), 3.0)), 1.0, theme::p().hold_bar);
+                    painter.rect_filled(
+                        Rect::from_center_size(Pos2::new(cx, y + theme::LAYER_H - 7.0), Vec2::new((g.fw - 4.0).max(3.0), 3.0)),
+                        1.0,
+                        theme::p().hold_bar,
+                    );
                 }
             }
 
@@ -447,7 +470,7 @@ impl Timeline {
                 let r = (g.fw * 0.28).clamp(2.5, 5.0);
                 painter.circle_filled(c.center(), r, theme::p().key_dot);
                 // цвет easing — полоска внизу ячейки
-                let e = easing_color(tracks.easing_at(f).unwrap_or_default());
+                let e = theme::easing_color(tracks.easing_at(f).unwrap_or_default());
                 painter.rect_filled(Rect::from_min_max(Pos2::new(c.left(), c.bottom() - 3.0), c.max), 0.0, e);
                 if pointer.is_some_and(|p| c.expand(1.0).contains(p)) {
                     hovered = Some((*id, f));
@@ -462,7 +485,7 @@ impl Timeline {
         // кадры за маркером конца затемнены
         let tail = Rect::from_min_max(Pos2::new(g.x(len).max(grid.left()), grid.top()), grid.max);
         painter.rect_filled(tail, 0.0, Color32::from_black_alpha(if theme::is_light() { 28 } else { 90 }));
-        painter.line_segment([Pos2::new(g.x(len), grid.top()), Pos2::new(g.x(len), grid.bottom())], Stroke::new(1.5, END_COLOR));
+        painter.line_segment([Pos2::new(g.x(len), grid.top()), Pos2::new(g.x(len), grid.bottom())], Stroke::new(1.5, theme::END_MARKER));
         hovered
     }
 
@@ -613,8 +636,7 @@ impl Timeline {
                 Drag::Keys { to, .. } => *to = g.frame_at(p.x),
                 Drag::End => {
                     doc.project.rig.states[si].length = g.edge_at(p.x).clamp(1, MAX_FRAME);
-                    doc.dirty = true;
-                    doc.edits += 1;
+                    doc.touch();
                 }
                 Drag::OnionBefore => onion.before = doc.frame.saturating_sub(g.edge_at(p.x)).min(30),
                 Drag::OnionAfter => onion.after = g.edge_at(p.x).saturating_sub(doc.frame + 1).min(30),
@@ -683,7 +705,7 @@ impl Timeline {
 fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(PartId, u32)>) {
     let n = doc.key_selection.len();
     if menu_key.is_some() {
-        ui.label(if n > 1 { crate::i18n::tf("Ключей: {}", &[&n]) } else { crate::i18n::tf("Ключ: кадр {}", &[&(menu_key.map_or(0, |k| k.1) + 1)]) });
+        ui.label(if n > 1 { tf("Ключей: {}", &[&n]) } else { tf("Ключ: кадр {}", &[&(menu_key.map_or(0, |k| k.1) + 1)]) });
         ui.separator();
         // easing общий для всех выделенных, если совпадает
         let st = &doc.project.rig.states[si];
@@ -705,7 +727,7 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
             ui.close();
         }
     }
-    if ui.add_enabled(doc.has_key_clipboard(), egui::Button::new(crate::i18n::tf("Вставить на кадр {}   Ctrl+V", &[&(doc.frame + 1)]))).clicked() {
+    if ui.add_enabled(doc.has_key_clipboard(), egui::Button::new(tf("Вставить на кадр {}   Ctrl+V", &[&(doc.frame + 1)]))).clicked() {
         doc.paste_keys();
         ui.close();
     }
@@ -734,15 +756,5 @@ pub fn add_key(doc: &mut Document) {
     doc.checkpoint();
     for id in doc.selection.clone() {
         doc.project.rig.add_key(id, si, doc.frame);
-    }
-}
-
-fn easing_color(e: Easing) -> Color32 {
-    match e {
-        Easing::Linear => Color32::from_rgb(200, 200, 200),
-        Easing::EaseIn => Color32::from_rgb(120, 180, 255),
-        Easing::EaseOut => Color32::from_rgb(255, 170, 90),
-        Easing::EaseInOut => Color32::from_rgb(250, 220, 90),
-        Easing::Step => Color32::from_rgb(220, 110, 220),
     }
 }

@@ -138,6 +138,32 @@ pub const LIGHT: Palette = Palette {
     scroll_thumb_hot: Color32::from_gray(140),
 };
 
+// Смысловые цвета — одинаковы в обеих темах.
+/// Бегунок таймлайна.
+pub const PLAYHEAD: Color32 = Color32::from_rgb(235, 72, 60);
+/// Маркер конца анимации.
+pub const END_MARKER: Color32 = Color32::from_rgb(90, 160, 255);
+/// Скобки onion skin на линейке: до и после текущего кадра.
+pub const ONION_BEFORE: Color32 = Color32::from_rgb(90, 140, 255);
+pub const ONION_AFTER: Color32 = Color32::from_rgb(80, 210, 140);
+/// Призраки onion skin во вьюпорте.
+pub const GHOST_BEFORE: Color32 = Color32::from_rgb(255, 90, 90);
+pub const GHOST_AFTER: Color32 = Color32::from_rgb(90, 255, 140);
+/// Направляющие и маркеры градиента.
+pub const GUIDE: Color32 = Color32::from_rgb(0, 200, 230);
+
+/// Цвет ключа по его easing.
+pub fn easing_color(e: ukey_core::Easing) -> Color32 {
+    use ukey_core::Easing;
+    match e {
+        Easing::Linear => Color32::from_rgb(200, 200, 200),
+        Easing::EaseIn => Color32::from_rgb(120, 180, 255),
+        Easing::EaseOut => Color32::from_rgb(255, 170, 90),
+        Easing::EaseInOut => Color32::from_rgb(250, 220, 90),
+        Easing::Step => Color32::from_rgb(220, 110, 220),
+    }
+}
+
 static LIGHT_ON: AtomicBool = AtomicBool::new(false);
 
 /// Текущая палитра.

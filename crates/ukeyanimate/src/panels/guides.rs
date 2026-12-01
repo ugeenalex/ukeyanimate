@@ -1,11 +1,10 @@
 //! Линейки и направляющие вьюпорта, цели привязки.
 
-use egui::{Color32, CursorIcon, Pos2, Rect, Stroke};
+use egui::{CursorIcon, Pos2, Rect, Stroke};
 use glam::{Affine2, Vec2};
 use ukey_core::project::Guides;
 
 pub const RULER: f32 = 22.0;
-const GUIDE_COLOR: Color32 = Color32::from_rgb(0, 200, 230);
 /// Радиус захвата направляющей, экранные точки.
 const GRAB: f32 = 4.0;
 /// Радиус привязки, экранные точки.
@@ -52,21 +51,13 @@ impl SnapTargets {
     }
 
     fn nearest(targets: &[f32], v: f32, tol: f32) -> Option<f32> {
-        targets
-            .iter()
-            .map(|t| t - v)
-            .filter(|d| d.abs() <= tol)
-            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+        targets.iter().map(|t| t - v).filter(|d| d.abs() <= tol).min_by(|a, b| a.abs().total_cmp(&b.abs()))
     }
 
     /// Поправка к сдвигу: ближайшая по каждой оси пара «точка — цель».
     pub fn correction(&self, points: &[Vec2]) -> Vec2 {
         let best = |coord: fn(&Vec2) -> f32, targets: &[f32]| {
-            points
-                .iter()
-                .filter_map(|p| Self::nearest(targets, coord(p), self.tol))
-                .min_by(|a, b| a.abs().total_cmp(&b.abs()))
-                .unwrap_or(0.0)
+            points.iter().filter_map(|p| Self::nearest(targets, coord(p), self.tol)).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0)
         };
         Vec2::new(best(|p| p.x, &self.xs), best(|p| p.y, &self.ys))
     }
@@ -168,20 +159,32 @@ pub fn draw_guides(painter: &egui::Painter, rect: Rect, guides: &Guides, view: A
     for (axis, values) in [(Axis::Vertical, &guides.vertical), (Axis::Horizontal, &guides.horizontal)] {
         for (i, v) in values.iter().enumerate() {
             let hot = active.is_some_and(|a| a.axis == axis && a.index == i);
-            let stroke = Stroke::new(if hot { 1.5 } else { 1.0 }, GUIDE_COLOR);
+            let stroke = Stroke::new(if hot { 1.5 } else { 1.0 }, crate::theme::GUIDE);
             match axis {
                 Axis::Vertical => {
                     let x = view.transform_point2(Vec2::new(*v, 0.0)).x;
                     painter.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], stroke);
                     if hot {
-                        painter.text(Pos2::new(x + 4.0, rect.top() + RULER + 4.0), egui::Align2::LEFT_TOP, format!("x {v:.0}"), crate::theme::mono(), GUIDE_COLOR);
+                        painter.text(
+                            Pos2::new(x + 4.0, rect.top() + RULER + 4.0),
+                            egui::Align2::LEFT_TOP,
+                            format!("x {v:.0}"),
+                            crate::theme::mono(),
+                            crate::theme::GUIDE,
+                        );
                     }
                 }
                 Axis::Horizontal => {
                     let y = view.transform_point2(Vec2::new(0.0, *v)).y;
                     painter.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], stroke);
                     if hot {
-                        painter.text(Pos2::new(rect.left() + RULER + 4.0, y + 4.0), egui::Align2::LEFT_TOP, format!("y {v:.0}"), crate::theme::mono(), GUIDE_COLOR);
+                        painter.text(
+                            Pos2::new(rect.left() + RULER + 4.0, y + 4.0),
+                            egui::Align2::LEFT_TOP,
+                            format!("y {v:.0}"),
+                            crate::theme::mono(),
+                            crate::theme::GUIDE,
+                        );
                     }
                 }
             }
@@ -239,7 +242,7 @@ pub fn draw_rulers(painter: &egui::Painter, rect: Rect, view: Affine2, zoom: f32
 
     // положение курсора на линейках
     if let Some(p) = pointer.filter(|p| rect.contains(*p)) {
-        let s = Stroke::new(1.0, GUIDE_COLOR);
+        let s = Stroke::new(1.0, crate::theme::GUIDE);
         painter.line_segment([Pos2::new(p.x, top.top()), Pos2::new(p.x, top.bottom())], s);
         painter.line_segment([Pos2::new(left.left(), p.y), Pos2::new(left.right(), p.y)], s);
     }

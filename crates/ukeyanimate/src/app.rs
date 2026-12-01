@@ -2,20 +2,20 @@ use std::path::PathBuf;
 
 use egui::{Key, KeyboardShortcut, Modifiers};
 
-use crate::document::Document;
-use crate::jobs::{After, JobResult, Jobs};
-use crate::panels::states;
-use crate::preview::Preview;
-use crate::panels::inspector::{self, InspectorAction, InspectorState};
-use crate::icons;
 use crate::about::About;
-use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
-use ukey_core::export::ExportLayout;
-use crate::{theme, widgets};
+use crate::document::Document;
+use crate::i18n::{t_err, tf, tr};
+use crate::icons;
+use crate::jobs::{After, JobResult, Jobs};
+use crate::panels::inspector::{self, InspectorAction, InspectorState};
+use crate::panels::states;
 use crate::panels::timeline::{self, Timeline, TimelineAction};
 use crate::panels::viewport::{Onion, Viewport};
+use crate::preview::Preview;
+use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
 use crate::textures::TextureCache;
-use crate::i18n::tr;
+use crate::{theme, widgets};
+use ukey_core::export::ExportLayout;
 
 const SC_UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const SC_REDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -124,9 +124,9 @@ impl App {
         match Document::open(&path) {
             Ok(doc) => {
                 self.replace_doc(doc);
-                self.info(crate::i18n::tf("Открыт {}", &[&(path.display())]));
+                self.info(tf("Открыт {}", &[&(path.display())]));
             }
-            Err(e) => self.error(crate::i18n::tf("Ошибка открытия: {}", &[&crate::i18n::t_err(&e)])),
+            Err(e) => self.error(tf("Ошибка открытия: {}", &[&t_err(&e)])),
         }
     }
 
@@ -153,11 +153,11 @@ impl App {
         match self.doc.save_to(&path) {
             Ok(()) => {
                 self.textures.clear(); // ключи спрайтов могли стать относительными
-                self.info(crate::i18n::tf("Сохранено: {}", &[&(path.display())]));
+                self.info(tf("Сохранено: {}", &[&(path.display())]));
                 true
             }
             Err(e) => {
-                self.error(crate::i18n::tf("Ошибка сохранения: {}", &[&crate::i18n::t_err(&e)]));
+                self.error(tf("Ошибка сохранения: {}", &[&t_err(&e)]));
                 false
             }
         }
@@ -179,7 +179,7 @@ impl App {
         let only = if d.all { None } else { self.doc.state };
         self.doc.set_export_dir(&out);
         let opts = self.doc.export_options(self.trim_padding);
-        let dir = self.doc.dir().map(|p| p.to_path_buf());
+        let dir = self.doc.dir().map(std::path::Path::to_path_buf);
         self.jobs.export(self.doc.project.clone(), dir, out, only, opts);
         self.info(tr("Экспорт…"));
     }
@@ -198,23 +198,20 @@ impl App {
             widgets::row(ui, tr("Формат"), |ui| {
                 ui.vertical(|ui| {
                     ui.radio_value(&mut p.export_layout, ExportLayout::SpriteSheet, tr("Лист спрайтов (Sprite Sheet)"))
-                        .on_hover_text("Все кадры одной сеткой в один PNG + JSON с размерами");
+                        .on_hover_text(tr("Все кадры одной сеткой в один PNG + JSON с размерами"));
                     ui.radio_value(&mut p.export_layout, ExportLayout::Frames, tr("Отдельные кадры (PNG Sequence)"))
-                        .on_hover_text("Каждый кадр — отдельный PNG в папке состояния + JSON");
+                        .on_hover_text(tr("Каждый кадр — отдельный PNG в папке состояния + JSON"));
                 });
             });
             widgets::row(ui, tr("Состояния"), |ui| {
                 ui.vertical(|ui| {
-                    match &state_name {
-                        Some(name) => {
-                            ui.radio_value(&mut d.all, false, crate::i18n::tf("Текущее: {}", &[&name]));
-                        }
-                        None => {
-                            ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
-                            d.all = true;
-                        }
+                    if let Some(name) = &state_name {
+                        ui.radio_value(&mut d.all, false, tf("Текущее: {}", &[&name]));
+                    } else {
+                        ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
+                        d.all = true;
                     }
-                    ui.radio_value(&mut d.all, true, crate::i18n::tf("Все ({})", &[&n_states]));
+                    ui.radio_value(&mut d.all, true, tf("Все ({})", &[&n_states]));
                 });
             });
             widgets::row(ui, tr("Область"), |ui| {
@@ -225,7 +222,7 @@ impl App {
             });
             widgets::row(ui, tr("Папка"), |ui| {
                 let w = ui.available_width() - 40.0;
-                ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(&mut d.dir).hint_text("путь к папке"));
+                ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(&mut d.dir).hint_text(tr("путь к папке")));
                 if icons::button(ui, icons::FOLDER_OPEN, tr("Выбрать папку…")).clicked() {
                     let start = (!d.dir.is_empty()).then(|| PathBuf::from(&d.dir));
                     self.jobs.pick_export_dir(start.as_deref().or(self.doc.dir()));
@@ -258,7 +255,7 @@ impl App {
             }
             JobResult::ImportPicked(paths) if !paths.is_empty() => {
                 let n = self.doc.import_sprites(&paths);
-                self.info(crate::i18n::tf("Импортировано спрайтов: {}", &[&n]));
+                self.info(tf("Импортировано спрайтов: {}", &[&n]));
             }
             JobResult::ReplacePicked { part, state, path: Some(path) } => {
                 if !self.doc.project.rig.parts.contains_key(part) {
@@ -276,8 +273,8 @@ impl App {
                     d.dir = dir.to_string_lossy().into_owned();
                 }
             }
-            JobResult::ExportDone(Ok((n, out))) => self.info(crate::i18n::tf("Экспортировано состояний: {} в {}", &[&n, &(out.display())])),
-            JobResult::ExportDone(Err(e)) => self.error(crate::i18n::tf("Ошибка экспорта: {}", &[&e])),
+            JobResult::ExportDone(Ok((n, out))) => self.info(tf("Экспортировано состояний: {} в {}", &[&n, &(out.display())])),
+            JobResult::ExportDone(Err(e)) => self.error(tf("Ошибка экспорта: {}", &[&e])),
             _ => {} // диалог отменён
         }
     }
@@ -331,17 +328,17 @@ impl App {
             let n = self.doc.copy_keys();
             if n > 0 {
                 // Вставка (Ctrl+V) приходит, только если в системном буфере что-то есть
-                ctx.copy_text(crate::i18n::tf("UKeyAnimate: ключей {}", &[&n]));
+                ctx.copy_text(tf("UKeyAnimate: ключей {}", &[&n]));
                 if cut {
                     self.doc.delete_keys();
                 }
-                self.info(crate::i18n::tf("Скопировано ключей: {}", &[&n]));
+                self.info(tf("Скопировано ключей: {}", &[&n]));
             }
         }
         if paste {
             let n = self.doc.paste_keys();
             if n > 0 {
-                self.info(crate::i18n::tf("Вставлено ключей: {} на кадр {}", &[&n, &(self.doc.frame + 1)]));
+                self.info(tf("Вставлено ключей: {} на кадр {}", &[&n, &(self.doc.frame + 1)]));
             }
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_SELECT_ALL)) {
@@ -409,7 +406,8 @@ impl App {
                 if ui.button(tr("Импорт спрайтов…")).clicked() {
                     self.jobs.pick_import(self.doc.dir());
                 }
-                if ui.button(tr("Перезагрузить изображения")).on_hover_text("После правки PNG во внешнем редакторе").clicked() {
+                if ui.button(tr("Перезагрузить изображения")).on_hover_text(tr("После правки PNG во внешнем редакторе")).clicked()
+                {
                     self.textures.clear();
                 }
                 ui.separator();
@@ -432,12 +430,13 @@ impl App {
                 let has_keys = self.doc.state.is_some();
                 if ui.add_enabled(has_keys, egui::Button::new(tr("Копировать ключи   Ctrl+C"))).clicked() {
                     let n = self.doc.copy_keys();
-                    self.info(crate::i18n::tf("Скопировано ключей: {}", &[&n]));
+                    self.info(tf("Скопировано ключей: {}", &[&n]));
                 }
                 if ui.add_enabled(has_keys, egui::Button::new(tr("Вырезать ключи   Ctrl+X"))).clicked() && self.doc.copy_keys() > 0 {
                     self.doc.delete_keys();
                 }
-                if ui.add_enabled(has_keys && self.doc.has_key_clipboard(), egui::Button::new(tr("Вставить ключи на бегунок   Ctrl+V"))).clicked() {
+                if ui.add_enabled(has_keys && self.doc.has_key_clipboard(), egui::Button::new(tr("Вставить ключи на бегунок   Ctrl+V"))).clicked()
+                {
                     self.doc.paste_keys();
                 }
                 ui.separator();
@@ -448,7 +447,8 @@ impl App {
                         self.doc.select_click(id, false, true);
                     }
                 }
-                if ui.button(tr("Снять выделение   Esc")).on_hover_text("Покажет настройки проекта и холста").clicked() {
+                if ui.button(tr("Снять выделение   Esc")).on_hover_text(tr("Покажет настройки проекта и холста")).clicked()
+                {
                     self.doc.select_only(None);
                     self.doc.key_selection.clear();
                 }
@@ -464,11 +464,11 @@ impl App {
                 ui.checkbox(&mut s.rulers, tr("Линейки   Ctrl+R"));
                 ui.checkbox(&mut s.guides, tr("Направляющие   Ctrl+;"));
                 ui.checkbox(&mut s.lock_guides, tr("Закрепить направляющие"));
-                ui.checkbox(&mut s.snap, tr("Привязка   Ctrl+Shift+;")).on_hover_text("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки");
+                ui.checkbox(&mut s.snap, tr("Привязка   Ctrl+Shift+;"))
+                    .on_hover_text(tr("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки"));
                 if ui.button(tr("Удалить все направляющие")).clicked() {
                     self.doc.project.guides = Default::default();
-                    self.doc.dirty = true;
-                    self.doc.edits += 1;
+                    self.doc.touch();
                 }
             });
             ui.menu_button(tr("Настройки"), |ui| {
@@ -526,35 +526,34 @@ impl App {
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        enum Choice {
+            Save,
+            Discard,
+            Cancel,
+        }
         let Some(after) = self.pending.clone() else { return };
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
             ui.heading(tr("Есть несохранённые изменения"));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(tr("Сохранить")).clicked() {
-                    choice = Some(1);
-                }
-                if ui.button(tr("Не сохранять")).clicked() {
-                    choice = Some(2);
-                }
-                if ui.button(tr("Отмена")).clicked() {
-                    choice = Some(0);
+                for (c, label) in [(Choice::Save, tr("Сохранить")), (Choice::Discard, tr("Не сохранять")), (Choice::Cancel, tr("Отмена"))]
+                {
+                    if ui.button(label).clicked() {
+                        choice = Some(c);
+                    }
                 }
             });
         });
+        let Some(choice) = choice else { return };
+        self.pending = None;
         match choice {
-            Some(1) => {
-                self.pending = None;
-                self.save(false, after);
-            }
-            Some(2) => {
-                self.pending = None;
+            Choice::Save => self.save(false, after),
+            Choice::Discard => {
                 self.doc.dirty = false;
                 self.run(after);
             }
-            Some(_) => self.pending = None,
-            None => {}
+            Choice::Cancel => {}
         }
     }
 }
@@ -590,7 +589,7 @@ impl eframe::App for App {
         });
 
         let mut i_action = None;
-        // фиксированная ширина: панель не «скачет» при смене выделения
+        // ширина задаётся панелью, а не содержимым: она не «скачет» при смене выделения
         egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 60.0).min_size(280.0).show(ui, |ui| {
             widgets::panel_header(ui, tr("Свойства"));
             egui::Panel::bottom("project-settings")
@@ -623,12 +622,12 @@ impl eframe::App for App {
             self.jobs.pick_replace(self.doc.dir(), id, self.doc.state);
         }
 
-        self.preview.ui(&ctx, &self.doc);
+        self.preview.ui(&ctx, &self.doc, &mut self.textures);
         self.confirm_dialog(&ctx);
         self.export_window(&ctx);
         self.about.window(&ctx);
         if let Some(v) = self.about.take_announcement() {
-            self.info(crate::i18n::tf("Доступна версия {}", &[&v]));
+            self.info(tf("Доступна версия {}", &[&v]));
         }
         if self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

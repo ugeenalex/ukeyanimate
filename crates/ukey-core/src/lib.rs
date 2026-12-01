@@ -13,5 +13,5 @@ pub use anim::{Easing, KeyCopy, PartTracks, Track};
 pub use effects::{ColorXform, DropShadow, Effect, FxOffset, GradientMask, Mask};
 pub use history::History;
 pub use project::Project;
-pub use rig::{DrawItem, Override, ShadowOwner, Part, PartId, Rig, State, LAYER_PALETTE};
+pub use rig::{DrawItem, Override, Part, PartId, Rig, ShadowOwner, State, LAYER_PALETTE};
 pub use transform::{Offset, Transform};

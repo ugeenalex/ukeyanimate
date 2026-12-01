@@ -1,14 +1,13 @@
 use egui::{Pos2, Rect, Sense, Stroke, Ui};
 
 use crate::document::Document;
+use crate::i18n::{tf, tr};
 use crate::icons;
 use crate::theme;
 use crate::widgets;
-use crate::i18n::tr;
 
 /// Левая колонка: список состояний. Дерево частей живёт в слоях таймлайна.
 pub fn ui(ui: &mut Ui, doc: &mut Document) {
-
     // кнопки в заголовках собираются в флаги и выполняются после отрисовки секций
     let (mut add_state, mut dup_state, mut del_state) = (false, false, false);
     let has_state = doc.state.is_some();
@@ -32,7 +31,6 @@ pub fn ui(ui: &mut Ui, doc: &mut Document) {
     if del_state {
         doc.delete_state();
     }
-
 }
 
 fn states(ui: &mut Ui, doc: &mut Document) {
@@ -46,7 +44,7 @@ fn states(ui: &mut Ui, doc: &mut Document) {
     let mut menu: Option<(usize, StateMenu)> = None;
     for i in 0..doc.project.rig.states.len() {
         let st = &doc.project.rig.states[i];
-        let (name, info, looped) = (st.name.clone(), crate::i18n::tf("{} кадр.", &[&st.length]), st.looped);
+        let (name, info, looped) = (st.name.clone(), tf("{} кадр.", &[&st.length]), st.looped);
         let r = state_row(ui, &name, &info, doc.state == Some(i), focus, false, looped);
         if r.clicked() {
             pick = Some(Some(i));
@@ -57,7 +55,7 @@ fn states(ui: &mut Ui, doc: &mut Document) {
                 ui.close();
             }
             if icons::button_text(ui, icons::RESET, tr("Сбросить до эталона"))
-                .on_hover_text("Удалить все ключи и переопределения — состояние станет равно эталону")
+                .on_hover_text(tr("Удалить все ключи и переопределения — состояние станет равно эталону"))
                 .clicked()
             {
                 menu = Some((i, StateMenu::Reset));
@@ -130,7 +128,7 @@ fn state_row(ui: &mut Ui, name: &str, info: &str, active: bool, focus: bool, bas
     p.text(Pos2::new(x, rect.center().y), egui::Align2::RIGHT_CENTER, info, theme::body(), theme::p().text_weak);
 
     if base {
-        resp.on_hover_text("Базовая поза и спрайты для всех состояний")
+        resp.on_hover_text(tr("Базовая поза и спрайты для всех состояний"))
     } else {
         resp
     }

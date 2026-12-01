@@ -1,9 +1,11 @@
+use std::collections::VecDeque;
+
 use crate::rig::Rig;
 
 /// Undo/Redo на снапшотах. Для перекладки (десятки частей) копия — килобайты, это дешевле
 /// и надёжнее, чем Command-паттерн. Снапшот делается один раз на начало жеста.
 pub struct History {
-    undo: Vec<Rig>,
+    undo: VecDeque<Rig>,
     redo: Vec<Rig>,
     limit: usize,
 }
@@ -16,20 +18,20 @@ impl Default for History {
 
 impl History {
     pub fn new(limit: usize) -> Self {
-        Self { undo: Vec::new(), redo: Vec::new(), limit: limit.max(1) }
+        Self { undo: VecDeque::new(), redo: Vec::new(), limit: limit.max(1) }
     }
 
     /// Вызывать ПЕРЕД изменением.
     pub fn checkpoint(&mut self, rig: &Rig) {
         if self.undo.len() == self.limit {
-            self.undo.remove(0);
+            self.undo.pop_front();
         }
-        self.undo.push(rig.clone());
+        self.undo.push_back(rig.clone());
         self.redo.clear();
     }
 
     pub fn undo(&mut self, rig: &mut Rig) -> bool {
-        match self.undo.pop() {
+        match self.undo.pop_back() {
             Some(prev) => {
                 self.redo.push(std::mem::replace(rig, prev));
                 true
@@ -41,7 +43,7 @@ impl History {
     pub fn redo(&mut self, rig: &mut Rig) -> bool {
         match self.redo.pop() {
             Some(next) => {
-                self.undo.push(std::mem::replace(rig, next));
+                self.undo.push_back(std::mem::replace(rig, next));
                 true
             }
             None => false,

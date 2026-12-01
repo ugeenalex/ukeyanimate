@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
+use crate::i18n::t_err;
 use ukey_core::export::ExportOptions;
 use ukey_core::project::EXTENSION;
 use ukey_core::{PartId, Project};
@@ -104,9 +105,7 @@ impl Jobs {
     /// Экспорт по снимку проекта: пользователь может продолжать работу.
     pub fn export(&mut self, project: Project, project_dir: Option<PathBuf>, out: PathBuf, only: Option<usize>, opts: ExportOptions) {
         self.spawn(move || {
-            let r = crate::document::export_project(&project, project_dir.as_deref(), &out, only, &opts)
-                .map(|n| (n, out))
-                .map_err(|e| crate::i18n::t_err(&e));
+            let r = crate::document::export_project(&project, project_dir.as_deref(), &out, only, &opts).map(|n| (n, out)).map_err(|e| t_err(&e));
             JobResult::ExportDone(r)
         });
     }

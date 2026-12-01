@@ -20,8 +20,7 @@ impl Default for Transform {
 impl Transform {
     /// M = T(pos) · R(rot) · S(scale) · T(-pivot)
     pub fn to_affine(&self, pivot: Vec2) -> Affine2 {
-        Affine2::from_scale_angle_translation(self.scale, self.rot, self.pos)
-            * Affine2::from_translation(-pivot)
+        Affine2::from_scale_angle_translation(self.scale, self.rot, self.pos) * Affine2::from_translation(-pivot)
     }
 
     /// Обратная операция к `to_affine` (сдвиг/скос игнорируются).
@@ -48,11 +47,7 @@ pub struct Offset {
 
 impl Offset {
     pub fn apply(&self, base: &Transform) -> Transform {
-        Transform {
-            pos: base.pos + self.pos,
-            rot: base.rot + self.rot,
-            scale: base.scale * (Vec2::ONE + self.scale),
-        }
+        Transform { pos: base.pos + self.pos, rot: base.rot + self.rot, scale: base.scale * (Vec2::ONE + self.scale) }
     }
 
     /// Смещение, которое превращает `base` в `target`.
@@ -61,10 +56,7 @@ impl Offset {
         Self {
             pos: target.pos - base.pos,
             rot: target.rot - base.rot,
-            scale: Vec2::new(
-                target.scale.x / safe(base.scale.x) - 1.0,
-                target.scale.y / safe(base.scale.y) - 1.0,
-            ),
+            scale: Vec2::new(target.scale.x / safe(base.scale.x) - 1.0, target.scale.y / safe(base.scale.y) - 1.0),
         }
     }
 }

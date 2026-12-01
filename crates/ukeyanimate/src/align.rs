@@ -4,8 +4,8 @@ use glam::Vec2;
 use ukey_core::PartId;
 
 use crate::document::Document;
-use crate::textures::TextureCache;
 use crate::i18n::tr;
+use crate::textures::TextureCache;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -117,7 +117,11 @@ pub fn apply(doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, op
             items.sort_by(|a, b| key(&a.1).total_cmp(&key(&b.1)));
             // равные промежутки между центрами: от крайних частей или по ширине холста
             let (start, end) = if to == AlignTo::Canvas {
-                if horiz { (canvas.min.x, canvas.max.x) } else { (canvas.min.y, canvas.max.y) }
+                if horiz {
+                    (canvas.min.x, canvas.max.x)
+                } else {
+                    (canvas.min.y, canvas.max.y)
+                }
             } else {
                 (key(&items[0].1), key(&items[items.len() - 1].1))
             };

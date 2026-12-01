@@ -46,7 +46,7 @@ pub fn state_bounds(rig: &Rig, si: Option<usize>, frames: u32, sprites: &SpriteL
         let items = rig.evaluate(state, f as f32);
         for item in &items {
             let Some(img) = sprites.get(item.sprite) else { continue };
-            let corners = quad_corners(item.world, Vec2::new(img.width() as f32, img.height() as f32));
+            let corners = quad_corners(item.world, sprite_size(img));
             // размытие расплывается за края спрайта
             let spread = Vec2::splat(item.blur * 1.5);
             for c in corners {
@@ -66,47 +66,105 @@ pub fn state_bounds(rig: &Rig, si: Option<usize>, frames: u32, sprites: &SpriteL
     min.x.is_finite().then_some((min.floor(), max.ceil()))
 }
 
-fn sample_premul(img: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
-    let (w, h) = (img.width() as i32, img.height() as i32);
-    let x = u - 0.5;
-    let y = v - 0.5;
-    let x0 = x.floor() as i32;
-    let y0 = y.floor() as i32;
-    let fx = x - x0 as f32;
-    let fy = y - y0 as f32;
-    let px = |xi: i32, yi: i32| -> [f32; 4] {
-        if xi < 0 || yi < 0 || xi >= w || yi >= h {
-            return [0.0; 4];
-        }
-        let Rgba([r, g, b, a]) = *img.get_pixel(xi as u32, yi as u32);
-        let a = a as f32 / 255.0;
-        [r as f32 / 255.0 * a, g as f32 / 255.0 * a, b as f32 / 255.0 * a, a]
-    };
-    let (p00, p10, p01, p11) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
-    let mut out = [0.0; 4];
-    for i in 0..4 {
-        let top = p00[i] + (p10[i] - p00[i]) * fx;
-        let bot = p01[i] + (p11[i] - p01[i]) * fx;
-        out[i] = top + (bot - top) * fy;
-    }
-    out
-}
-
-fn sample_alpha(img: &RgbaImage, u: f32, v: f32) -> f32 {
+/// Билинейная выборка по центрам пикселей: `(u, v)` — координаты в пикселях изображения.
+/// `fetch` достаёт значение пикселя; за краем изображения — `T::default()` (прозрачно).
+fn bilinear<T: Copy + Default>(img: &RgbaImage, u: f32, v: f32, fetch: impl Fn(&Rgba<u8>) -> T, lerp: impl Fn(T, T, f32) -> T) -> T {
     let (w, h) = (img.width() as i32, img.height() as i32);
     let (x, y) = (u - 0.5, v - 0.5);
     let (x0, y0) = (x.floor() as i32, y.floor() as i32);
     let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let a = |xi: i32, yi: i32| -> f32 {
-        if xi < 0 || yi < 0 || xi >= w || yi >= h {
-            0.0
-        } else {
-            img.get_pixel(xi as u32, yi as u32)[3] as f32 / 255.0
+    let px = |xi: i32, yi: i32| if xi < 0 || yi < 0 || xi >= w || yi >= h { T::default() } else { fetch(img.get_pixel(xi as u32, yi as u32)) };
+    let top = lerp(px(x0, y0), px(x0 + 1, y0), fx);
+    let bot = lerp(px(x0, y0 + 1), px(x0 + 1, y0 + 1), fx);
+    lerp(top, bot, fy)
+}
+
+/// Премультиплицированный цвет в точке изображения.
+fn sample_premul(img: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
+    bilinear(
+        img,
+        u,
+        v,
+        |&Rgba([r, g, b, a])| {
+            let a = a as f32 / 255.0;
+            [r as f32 / 255.0 * a, g as f32 / 255.0 * a, b as f32 / 255.0 * a, a]
+        },
+        |p, q, t| std::array::from_fn(|i| p[i] + (q[i] - p[i]) * t),
+    )
+}
+
+/// Альфа в точке изображения.
+fn sample_alpha(img: &RgbaImage, u: f32, v: f32) -> f32 {
+    bilinear(img, u, v, |p| p[3] as f32 / 255.0, |p, q, t| p + (q - p) * t)
+}
+
+/// Наложение «over» премультиплицированного пикселя.
+fn over(dst: &mut [f32; 4], src: [f32; 4]) {
+    let k = 1.0 - src[3];
+    for i in 0..4 {
+        dst[i] = src[i] + dst[i] * k;
+    }
+}
+
+/// Пиксели буфера `w×h`, которые может задеть изображение `size` под матрицей `m`.
+fn covered_pixels(m: Affine2, size: Vec2, w: u32, h: u32) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+    let corners = quad_corners(m, size);
+    let lo = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
+    let hi = corners.iter().fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c)).ceil().min(Vec2::new(w as f32, h as f32));
+    if !(hi.x > lo.x && hi.y > lo.y) {
+        return (0..0, 0..0);
+    }
+    (lo.x as u32..hi.x as u32, lo.y as u32..hi.y as u32)
+}
+
+/// Обходит пиксели буфера, покрытые элементом: `f(индекс, точка в мире, точка в изображении)`.
+fn for_each_pixel(item: &DrawItem<'_>, img: &RgbaImage, w: u32, h: u32, to_buf: Affine2, mut f: impl FnMut(usize, Vec2, Vec2)) {
+    let m = to_buf * item.world;
+    if m.matrix2.determinant().abs() < 1e-8 {
+        return;
+    }
+    let (inv, buf_to_world) = (m.inverse(), to_buf.inverse());
+    let (xs, ys) = covered_pixels(m, Vec2::new(img.width() as f32, img.height() as f32), w, h);
+    for y in ys {
+        for x in xs.clone() {
+            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            f((y * w + x) as usize, buf_to_world.transform_point2(p), inv.transform_point2(p));
         }
-    };
-    let top = a(x0, y0) + (a(x0 + 1, y0) - a(x0, y0)) * fx;
-    let bot = a(x0, y0 + 1) + (a(x0 + 1, y0 + 1) - a(x0, y0 + 1)) * fx;
-    top + (bot - top) * fy
+    }
+}
+
+/// Множитель масок элемента в мировой точке.
+fn masks_at(item: &DrawItem<'_>, world: Vec2) -> f32 {
+    if item.masks.is_empty() {
+        1.0
+    } else {
+        crate::effects::mask_factor(&item.masks, world)
+    }
+}
+
+/// Рисует элемент в премультиплицированный буфер `w×h`; `to_buf` переводит мир в пиксели буфера.
+fn draw_item(acc: &mut [[f32; 4]], w: u32, h: u32, item: &DrawItem<'_>, img: &RgbaImage, to_buf: Affine2) {
+    for_each_pixel(item, img, w, h, to_buf, |i, world, src| {
+        let k = masks_at(item, world);
+        let s = item.color.apply_premul(sample_premul(img, src.x, src.y)).map(|c| c * k);
+        if s[3] > 0.0 {
+            over(&mut acc[i], s);
+        }
+    });
+}
+
+/// Альфа-покрытие элементов в буфере `w×h`.
+fn accumulate_alpha<'a, 'b: 'a>(buf: &mut [f32], w: u32, h: u32, items: impl Iterator<Item = &'a DrawItem<'b>>, sprites: &SpriteLib, to_buf: Affine2) {
+    for item in items {
+        let Some(img) = sprites.get(item.sprite) else { continue };
+        for_each_pixel(item, img, w, h, to_buf, |i, world, src| {
+            let s = sample_alpha(img, src.x, src.y) * item.color.alpha;
+            if s > 0.0 {
+                let s = s * masks_at(item, world);
+                buf[i] = s + buf[i] * (1.0 - s);
+            }
+        });
+    }
 }
 
 /// Тень одной части: какие элементы списка образуют силуэт и перед каким её рисовать.
@@ -134,14 +192,42 @@ pub fn shadow_layers(items: &[DrawItem<'_>]) -> Vec<ShadowLayer> {
     layers
 }
 
-/// Готовая маска тени (альфа без учёта `opacity`) в пикселях пространства `view`.
+/// Картинка эффекта в пикселях пространства `view`: левый верхний угол `(x, y)`, размер `w×h`.
 #[derive(Clone, Debug)]
-pub struct ShadowImage {
+pub struct Layer<T> {
     pub x: i32,
     pub y: i32,
     pub w: u32,
     pub h: u32,
-    pub alpha: Vec<f32>,
+    pub px: Vec<T>,
+}
+
+/// Маска тени: альфа без учёта `opacity`.
+pub type ShadowImage = Layer<f32>;
+/// Размытый элемент: премультиплицированные пиксели.
+pub type BlurredItem = Layer<[f32; 4]>;
+
+/// Самый большой буфер эффекта (в пикселях), который ещё считаем.
+const MAX_LAYER_PIXELS: u64 = 64_000_000;
+
+/// Область для эффекта: границы содержимого `corners` с полями `margin`, обрезанные
+/// до кадра `clip` (с теми же полями — размытие затекает из-за края). Возвращает угол и размер.
+fn layer_region(corners: impl IntoIterator<Item = Vec2>, margin: f32, clip: Option<(u32, u32)>) -> Option<(Vec2, u32, u32)> {
+    let (mut lo, mut hi) = corners.into_iter().fold((Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)), |(lo, hi), c| (lo.min(c), hi.max(c)));
+    if !lo.x.is_finite() {
+        return None;
+    }
+    lo = (lo - Vec2::splat(margin)).floor();
+    hi = (hi + Vec2::splat(margin)).ceil();
+    if let Some((w, h)) = clip {
+        lo = lo.max(Vec2::splat(-margin));
+        hi = hi.min(Vec2::new(w as f32, h as f32) + Vec2::splat(margin));
+    }
+    if !(hi.x > lo.x && hi.y > lo.y) {
+        return None;
+    }
+    let (w, h) = ((hi.x - lo.x) as u32, (hi.y - lo.y) as u32);
+    (w as u64 * h as u64 <= MAX_LAYER_PIXELS).then_some((lo, w, h))
 }
 
 /// Радиус бокс-фильтра для трёх проходов, приближающих гаусс с `sigma`.
@@ -151,6 +237,12 @@ fn box_radius(sigma: f32) -> usize {
     }
     let w = (4.0 * sigma * sigma + 1.0).sqrt();
     ((w - 1.0) / 2.0).round().max(0.0) as usize
+}
+
+/// Радиус фильтра и поле вокруг содержимого для размытия `blur` (мировые px) при масштабе вида `scale`.
+fn blur_params(blur: f32, scale: f32) -> (usize, f32) {
+    let r = box_radius(blur.max(0.0) * scale * 0.5);
+    (r, (3 * r + 1) as f32)
 }
 
 fn blur_line(line: &mut [f32], tmp: &mut [f32], r: usize) {
@@ -192,186 +284,43 @@ fn blur(buf: &mut [f32], w: usize, h: usize, r: usize) {
     }
 }
 
-/// Альфа-покрытие элементов в буфере `w×h`; `to_buf` переводит мир в пиксели буфера.
-fn accumulate_alpha<'a, 'b: 'a>(buf: &mut [f32], w: u32, h: u32, items: impl Iterator<Item = &'a DrawItem<'b>>, sprites: &SpriteLib, to_buf: Affine2) {
-    let buf_to_world = to_buf.inverse();
-    for item in items {
-        let Some(img) = sprites.get(item.sprite) else { continue };
-        let m = to_buf * item.world;
-        if m.matrix2.determinant().abs() < 1e-8 {
-            continue;
-        }
-        let inv = m.inverse();
-        let corners = quad_corners(m, Vec2::new(img.width() as f32, img.height() as f32));
-        let a = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
-        let b = corners
-            .iter()
-            .fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c))
-            .ceil()
-            .min(Vec2::new(w as f32, h as f32));
-        for y in a.y as u32..b.y as u32 {
-            for x in a.x as u32..b.x as u32 {
-                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                let src = inv.transform_point2(p);
-                let mut s = sample_alpha(img, src.x, src.y) * item.color.alpha;
-                if s <= 0.0 {
-                    continue;
-                }
-                if !item.masks.is_empty() {
-                    s *= crate::effects::mask_factor(&item.masks, buf_to_world.transform_point2(p));
-                }
-                let d = &mut buf[(y * w + x) as usize];
-                *d = s + *d * (1.0 - s);
-            }
-        }
-    }
+fn view_scale(view: Affine2) -> f32 {
+    view.matrix2.determinant().abs().sqrt()
+}
+
+fn sprite_size(img: &RgbaImage) -> Vec2 {
+    Vec2::new(img.width() as f32, img.height() as f32)
 }
 
 /// Рисует силуэт тени. `clip` — размер кадра: всё, что дальше от него, чем размытие, не считается.
 pub fn render_shadow(items: &[DrawItem<'_>], layer: &ShadowLayer, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<ShadowImage> {
-    let scale = view.matrix2.determinant().abs().sqrt();
     let sh = &layer.shadow;
     let view_s = Affine2::from_translation(view.matrix2 * sh.offset()) * view;
-    let r = box_radius(sh.blur.max(0.0) * scale * 0.5);
-    let margin = (3 * r + 1) as f32;
+    let (r, margin) = blur_params(sh.blur, view_scale(view));
+    let corners = layer.members.iter().filter_map(|&i| Some(quad_corners(view_s * items[i].world, sprite_size(sprites.get(items[i].sprite)?)))).flatten();
+    let (lo, w, h) = layer_region(corners, margin, clip)?;
 
-    let mut lo = Vec2::splat(f32::INFINITY);
-    let mut hi = Vec2::splat(f32::NEG_INFINITY);
-    for &i in &layer.members {
-        let Some(img) = sprites.get(items[i].sprite) else { continue };
-        for c in quad_corners(view_s * items[i].world, Vec2::new(img.width() as f32, img.height() as f32)) {
-            lo = lo.min(c);
-            hi = hi.max(c);
-        }
-    }
-    if !lo.x.is_finite() {
-        return None;
-    }
-    lo = (lo - Vec2::splat(margin)).floor();
-    hi = (hi + Vec2::splat(margin)).ceil();
-    if let Some((w, h)) = clip {
-        lo = lo.max(Vec2::splat(-margin));
-        hi = hi.min(Vec2::new(w as f32, h as f32) + Vec2::splat(margin));
-    }
-    if hi.x <= lo.x || hi.y <= lo.y {
-        return None;
-    }
-    let (w, h) = ((hi.x - lo.x) as u32, (hi.y - lo.y) as u32);
-    if (w as u64) * (h as u64) > 64_000_000 {
-        return None;
-    }
-
-    let mut alpha = vec![0.0f32; (w * h) as usize];
-    let to_buf = Affine2::from_translation(-lo) * view_s;
-    accumulate_alpha(&mut alpha, w, h, layer.members.iter().map(|&i| &items[i]), sprites, to_buf);
+    let len = w as usize * h as usize;
+    let mut alpha = vec![0.0f32; len];
+    accumulate_alpha(&mut alpha, w, h, layer.members.iter().map(|&i| &items[i]), sprites, Affine2::from_translation(-lo) * view_s);
     blur(&mut alpha, w as usize, h as usize, r);
     if sh.clip {
         // только поверх нарисованного ниже: умножаем на покрытие предыдущих элементов (без сдвига)
-        let mut below = vec![0.0f32; (w * h) as usize];
+        let mut below = vec![0.0f32; len];
         accumulate_alpha(&mut below, w, h, items[..layer.before].iter(), sprites, Affine2::from_translation(-lo) * view);
         for (a, b) in alpha.iter_mut().zip(&below) {
             *a *= b;
         }
     }
-    Some(ShadowImage { x: lo.x as i32, y: lo.y as i32, w, h, alpha })
-}
-
-/// Накладывает тень на премультиплицированный буфер `w×h`.
-fn composite_shadow(acc: &mut [[f32; 4]], w: u32, h: u32, img: &ShadowImage, sh: &DropShadow) {
-    let c = sh.color.map(|v| v as f32 / 255.0);
-    let op = sh.opacity.clamp(0.0, 1.0);
-    for sy in 0..img.h as i32 {
-        let y = img.y + sy;
-        if y < 0 || y >= h as i32 {
-            continue;
-        }
-        for sx in 0..img.w as i32 {
-            let x = img.x + sx;
-            if x < 0 || x >= w as i32 {
-                continue;
-            }
-            let a = img.alpha[(sy as u32 * img.w + sx as u32) as usize] * op;
-            if a <= 0.0 {
-                continue;
-            }
-            let d = &mut acc[(y as u32 * w + x as u32) as usize];
-            let s = [c[0] * a, c[1] * a, c[2] * a, a];
-            for i in 0..4 {
-                d[i] = s[i] + d[i] * (1.0 - a);
-            }
-        }
-    }
-}
-
-/// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра.
-/// Рисует элемент в премультиплицированный буфер `w×h`; `to_buf` переводит мир в пиксели буфера.
-fn draw_item(acc: &mut [[f32; 4]], w: u32, h: u32, item: &DrawItem<'_>, img: &RgbaImage, to_buf: Affine2) {
-    let m = to_buf * item.world;
-    if m.matrix2.determinant().abs() < 1e-8 {
-        return;
-    }
-    let inv = m.inverse();
-    let buf_to_world = to_buf.inverse();
-    let corners = quad_corners(m, Vec2::new(img.width() as f32, img.height() as f32));
-    let lo = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
-    let hi = corners
-        .iter()
-        .fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c))
-        .ceil()
-        .min(Vec2::new(w as f32, h as f32));
-    for y in lo.y as u32..hi.y as u32 {
-        for x in lo.x as u32..hi.x as u32 {
-            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-            let src = inv.transform_point2(p);
-            let mut s = item.color.apply_premul(sample_premul(img, src.x, src.y));
-            if !item.masks.is_empty() {
-                let k = crate::effects::mask_factor(&item.masks, buf_to_world.transform_point2(p));
-                s = s.map(|c| c * k);
-            }
-            if s[3] <= 0.0 {
-                continue;
-            }
-            let d = &mut acc[(y * w + x) as usize];
-            for i in 0..4 {
-                d[i] = s[i] + d[i] * (1.0 - s[3]);
-            }
-        }
-    }
-}
-
-/// Размытый элемент: премультиплицированные пиксели в пространстве `view`.
-#[derive(Clone, Debug)]
-pub struct BlurredItem {
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-    pub px: Vec<[f32; 4]>,
+    Some(Layer { x: lo.x as i32, y: lo.y as i32, w, h, px: alpha })
 }
 
 /// Рисует элемент отдельно и размывает. `clip` — размер кадра (дальше размытия от него не считаем).
 pub fn render_blurred(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<BlurredItem> {
     let img = sprites.get(item.sprite)?;
-    let scale = view.matrix2.determinant().abs().sqrt();
-    let r = box_radius(item.blur * scale * 0.5);
-    let margin = (3 * r + 1) as f32;
-    let corners = quad_corners(view * item.world, Vec2::new(img.width() as f32, img.height() as f32));
-    let mut lo = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c));
-    let mut hi = corners.iter().fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c));
-    lo = (lo - Vec2::splat(margin)).floor();
-    hi = (hi + Vec2::splat(margin)).ceil();
-    if let Some((w, h)) = clip {
-        lo = lo.max(Vec2::splat(-margin));
-        hi = hi.min(Vec2::new(w as f32, h as f32) + Vec2::splat(margin));
-    }
-    if !(hi.x > lo.x && hi.y > lo.y) {
-        return None;
-    }
-    let (w, h) = ((hi.x - lo.x) as u32, (hi.y - lo.y) as u32);
-    if (w as u64) * (h as u64) > 64_000_000 {
-        return None;
-    }
-    let mut px = vec![[0.0f32; 4]; (w * h) as usize];
+    let (r, margin) = blur_params(item.blur, view_scale(view));
+    let (lo, w, h) = layer_region(quad_corners(view * item.world, sprite_size(img)), margin, clip)?;
+    let mut px = vec![[0.0f32; 4]; w as usize * h as usize];
     draw_item(&mut px, w, h, item, img, Affine2::from_translation(-lo) * view);
     if r > 0 {
         let mut ch = vec![0.0f32; px.len()];
@@ -385,28 +334,18 @@ pub fn render_blurred(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, c
             }
         }
     }
-    Some(BlurredItem { x: lo.x as i32, y: lo.y as i32, w, h, px })
+    Some(Layer { x: lo.x as i32, y: lo.y as i32, w, h, px })
 }
 
-/// Накладывает размытый элемент поверх буфера.
-fn composite_blurred(acc: &mut [[f32; 4]], w: u32, h: u32, b: &BlurredItem) {
-    for sy in 0..b.h as i32 {
-        let y = b.y + sy;
-        if y < 0 || y >= h as i32 {
-            continue;
-        }
-        for sx in 0..b.w as i32 {
-            let x = b.x + sx;
-            if x < 0 || x >= w as i32 {
-                continue;
-            }
-            let s = b.px[(sy as u32 * b.w + sx as u32) as usize];
-            if s[3] <= 0.0 {
-                continue;
-            }
-            let d = &mut acc[(y as u32 * w + x as u32) as usize];
-            for i in 0..4 {
-                d[i] = s[i] + d[i] * (1.0 - s[3]);
+/// Накладывает картинку эффекта поверх буфера `w×h`; `pixel` переводит её значение в премультиплицированный цвет.
+fn composite<T: Copy>(acc: &mut [[f32; 4]], w: u32, h: u32, layer: &Layer<T>, pixel: impl Fn(T) -> [f32; 4]) {
+    let xs = layer.x.max(0)..(layer.x + layer.w as i32).min(w as i32);
+    let ys = layer.y.max(0)..(layer.y + layer.h as i32).min(h as i32);
+    for y in ys {
+        for x in xs.clone() {
+            let s = pixel(layer.px[((y - layer.y) as u32 * layer.w + (x - layer.x) as u32) as usize]);
+            if s[3] > 0.0 {
+                over(&mut acc[(y as u32 * w + x as u32) as usize], s);
             }
         }
     }
@@ -417,17 +356,22 @@ pub const MIN_BLUR: f32 = 0.05;
 
 /// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра.
 pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, w: u32, h: u32) -> RgbaImage {
-    let mut acc = vec![[0.0f32; 4]; (w * h) as usize];
+    let mut acc = vec![[0.0f32; 4]; w as usize * h as usize];
     let layers = shadow_layers(items);
     for (index, item) in items.iter().enumerate() {
         for layer in layers.iter().filter(|l| l.before == index) {
             if let Some(img) = render_shadow(items, layer, sprites, view, Some((w, h))) {
-                composite_shadow(&mut acc, w, h, &img, &layer.shadow);
+                let c = layer.shadow.color.map(|v| v as f32 / 255.0);
+                let op = layer.shadow.opacity.clamp(0.0, 1.0);
+                composite(&mut acc, w, h, &img, |a| {
+                    let a = a * op;
+                    [c[0] * a, c[1] * a, c[2] * a, a]
+                });
             }
         }
         if item.blur > MIN_BLUR {
             if let Some(b) = render_blurred(item, sprites, view, Some((w, h))) {
-                composite_blurred(&mut acc, w, h, &b);
+                composite(&mut acc, w, h, &b, |p| p);
             }
             continue;
         }
@@ -435,7 +379,7 @@ pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, 
         draw_item(&mut acc, w, h, item, img, view);
     }
     RgbaImage::from_fn(w, h, |x, y| {
-        let [r, g, b, a] = acc[(y * w + x) as usize];
+        let [r, g, b, a] = acc[y as usize * w as usize + x as usize];
         if a <= 0.0 {
             return Rgba([0, 0, 0, 0]);
         }
@@ -544,11 +488,12 @@ pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir
 }
 
 pub fn sanitize(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .collect();
-    if s.is_empty() { "state".into() } else { s }
+    let s: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    if s.is_empty() {
+        "state".into()
+    } else {
+        s
+    }
 }
 
 #[cfg(test)]
@@ -593,8 +538,7 @@ mod tests {
         let group = rig.add_part("group", None, Vec2::ZERO, None);
         let id = rig.add_part("box", Some("box".into()), Vec2::ZERO, Some(group));
         rig.parts[id].base.pos = Vec2::ZERO;
-        rig.parts[group].effect.shadow =
-            DropShadow { on: true, color: [0, 0, 255], opacity: 1.0, angle: 0.0, distance: 4.0, blur: 0.0, ..Default::default() };
+        rig.parts[group].effect.shadow = DropShadow { on: true, color: [0, 0, 255], opacity: 1.0, angle: 0.0, distance: 4.0, blur: 0.0, ..Default::default() };
         let mut lib = SpriteLib::new();
         lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
 
@@ -611,7 +555,7 @@ mod tests {
         let items = rig.evaluate(None, 0.0);
         let layer = &shadow_layers(&items)[0];
         let sh = render_shadow(&items, layer, &lib, Affine2::IDENTITY, None).unwrap();
-        let total: f32 = sh.alpha.iter().sum();
+        let total: f32 = sh.px.iter().sum();
         assert!((total - 16.0).abs() < 0.1, "{total}");
         assert!(sh.x < 4 - 2);
 

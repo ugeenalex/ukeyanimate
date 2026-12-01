@@ -38,16 +38,8 @@ pub struct Part {
 }
 
 /// Палитра цветов слоёв по умолчанию.
-pub const LAYER_PALETTE: [[u8; 3]; 8] = [
-    [77, 208, 225],
-    [186, 104, 200],
-    [255, 213, 79],
-    [102, 187, 106],
-    [255, 112, 67],
-    [66, 165, 245],
-    [255, 138, 101],
-    [240, 98, 146],
-];
+pub const LAYER_PALETTE: [[u8; 3]; 8] =
+    [[77, 208, 225], [186, 104, 200], [255, 213, 79], [102, 187, 106], [255, 112, 67], [66, 165, 245], [255, 138, 101], [240, 98, 146]];
 
 /// Отличия состояния от эталона. `None` = берётся значение эталона.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -75,13 +67,7 @@ pub struct State {
 
 impl State {
     pub fn new(name: impl Into<String>, length: u32) -> Self {
-        Self {
-            name: name.into(),
-            length: length.max(1),
-            looped: true,
-            overrides: SecondaryMap::new(),
-            tracks: SecondaryMap::new(),
-        }
+        Self { name: name.into(), length: length.max(1), looped: true, overrides: SecondaryMap::new(), tracks: SecondaryMap::new() }
     }
 
     pub fn tracks_mut(&mut self, id: PartId) -> &mut PartTracks {
@@ -268,11 +254,20 @@ impl Rig {
 
     /// Обход дерева без потомков свёрнутых частей: (id, глубина).
     pub fn walk_visible(&self) -> Vec<(PartId, usize)> {
+        self.walk(true)
+    }
+
+    /// Обход в глубину: (id, глубина).
+    pub fn walk_tree(&self) -> Vec<(PartId, usize)> {
+        self.walk(false)
+    }
+
+    fn walk(&self, skip_collapsed: bool) -> Vec<(PartId, usize)> {
         let mut out = Vec::with_capacity(self.parts.len());
         let mut stack: Vec<(PartId, usize)> = self.roots.iter().rev().map(|r| (*r, 0)).collect();
         while let Some((id, depth)) = stack.pop() {
             out.push((id, depth));
-            if let Some(p) = self.parts.get(id).filter(|p| !p.collapsed) {
+            if let Some(p) = self.parts.get(id).filter(|p| !(skip_collapsed && p.collapsed)) {
                 stack.extend(p.children.iter().rev().map(|c| (*c, depth + 1)));
             }
         }
@@ -298,19 +293,6 @@ impl Rig {
             cur = p.parent;
         }
         false
-    }
-
-    /// Обход в глубину: (id, глубина).
-    pub fn walk_tree(&self) -> Vec<(PartId, usize)> {
-        let mut out = Vec::with_capacity(self.parts.len());
-        let mut stack: Vec<(PartId, usize)> = self.roots.iter().rev().map(|r| (*r, 0)).collect();
-        while let Some((id, depth)) = stack.pop() {
-            out.push((id, depth));
-            if let Some(p) = self.parts.get(id) {
-                stack.extend(p.children.iter().rev().map(|c| (*c, depth + 1)));
-            }
-        }
-        out
     }
 
     // ---------- вычисление позы ----------

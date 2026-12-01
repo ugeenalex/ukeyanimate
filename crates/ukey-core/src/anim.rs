@@ -16,8 +16,7 @@ pub enum Easing {
 }
 
 impl Easing {
-    pub const ALL: [Easing; 5] =
-        [Easing::Linear, Easing::EaseIn, Easing::EaseOut, Easing::EaseInOut, Easing::Step];
+    pub const ALL: [Easing; 5] = [Easing::Linear, Easing::EaseIn, Easing::EaseOut, Easing::EaseInOut, Easing::Step];
 
     pub fn apply(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
@@ -196,12 +195,7 @@ impl PartTracks {
     }
 
     pub fn easing_at(&self, frame: u32) -> Option<Easing> {
-        self.pos
-            .get(frame)
-            .or(self.scale.get(frame))
-            .map(|k| k.easing)
-            .or(self.rot.get(frame).map(|k| k.easing))
-            .or(self.fx.get(frame).map(|k| k.easing))
+        self.pos.get(frame).or(self.scale.get(frame)).map(|k| k.easing).or(self.rot.get(frame).map(|k| k.easing)).or(self.fx.get(frame).map(|k| k.easing))
     }
 
     pub fn has_key(&self, frame: u32) -> bool {

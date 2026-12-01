@@ -66,6 +66,27 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
+/// Ползунок процентов для доли (`v` = 0.5 показывается как 50 %); `range` — в процентах.
+pub fn percent_slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, width: f32) -> Response {
+    let mut p = *v * 100.0;
+    ui.spacing_mut().slider_width = width;
+    let r = ui.add(egui::Slider::new(&mut p, range).suffix(" %").fixed_decimals(0));
+    if r.changed() {
+        *v = p / 100.0;
+    }
+    r
+}
+
+/// Ползунок в пикселях: шкала `0..=hi`, но вписать можно и больше; меньше нуля не бывает.
+pub fn px_slider(ui: &mut Ui, v: &mut f32, hi: f32, decimals: usize, width: f32) -> Response {
+    ui.spacing_mut().slider_width = width;
+    let r = ui.add(egui::Slider::new(v, 0.0..=hi).suffix(" px").fixed_decimals(decimals).clamping(egui::SliderClamping::Never));
+    if r.changed() {
+        *v = v.max(0.0);
+    }
+    r
+}
+
 /// Подпись над содержимым (для широких строк, как «Pivot» в Animate).
 pub fn caption(ui: &mut Ui, label: &str) {
     ui.label(RichText::new(label).color(theme::p().text_weak));
@@ -109,10 +130,7 @@ pub fn num_w(ui: &mut Ui, value: &mut f32, prefix: &str, suffix: &str, speed: f6
 pub fn int<T: egui::emath::Numeric>(ui: &mut Ui, value: &mut T, prefix: &str, suffix: &str, range: std::ops::RangeInclusive<T>, width: f32) -> Response {
     ui.scope(|ui| {
         field_style(ui);
-        let dv = egui::DragValue::new(value)
-            .range(range)
-            .prefix(if prefix.is_empty() { String::new() } else { format!("{prefix} ") })
-            .suffix(suffix);
+        let dv = egui::DragValue::new(value).range(range).prefix(if prefix.is_empty() { String::new() } else { format!("{prefix} ") }).suffix(suffix);
         ui.add_sized([width, theme::ROW_H - 2.0], dv)
     })
     .inner
@@ -121,10 +139,7 @@ pub fn int<T: egui::emath::Numeric>(ui: &mut Ui, value: &mut T, prefix: &str, su
 /// Текстовое поле во всю ширину.
 pub fn text(ui: &mut Ui, value: &mut String, hint: &str) -> Response {
     let w = ui.available_width();
-    ui.add_sized(
-        [w, theme::ROW_H - 2.0],
-        egui::TextEdit::singleline(value).hint_text(hint).margin(egui::vec2(8.0, 5.0)).align(egui::Align2::LEFT_CENTER),
-    )
+    ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(value).hint_text(hint).margin(egui::vec2(8.0, 5.0)).align(egui::Align2::LEFT_CENTER))
 }
 
 /// Поля как в референсе: тёмный фон, моноширинный текст, без обводки.

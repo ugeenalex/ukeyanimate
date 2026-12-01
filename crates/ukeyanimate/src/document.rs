@@ -2,14 +2,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use glam::Vec2;
+use std::collections::BTreeSet;
 use ukey_core::export::{export_state, ExportArea, ExportOptions, SpriteLib};
 use ukey_core::project::resolve;
-use std::collections::BTreeSet;
 
 use ukey_core::{History, KeyCopy, PartId, Project, State, Transform};
 
-use crate::textures::used_sprites;
 use crate::i18n::tr;
+use crate::textures::used_sprites;
 
 pub const MAX_FRAME: u32 = 100_000;
 
@@ -96,7 +96,8 @@ impl Document {
     }
 
     pub fn save_to(&mut self, path: &Path) -> Result<()> {
-        self.project.save(path)?;
+        let from = self.dir().map(Path::to_path_buf);
+        self.project.save(path, from.as_deref())?;
         self.path = Some(path.to_path_buf());
         self.dirty = false;
         self.revision += 1; // пути спрайтов могли стать относительными
@@ -108,22 +109,34 @@ impl Document {
     }
 
     pub fn title(&self) -> String {
-        let name = self
-            .path
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| tr("Без имени").into());
+        let name = self.path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr("Без имени").into());
         format!("{}{} — UKeyAnimate", if self.dirty { "• " } else { "" }, name)
     }
 
     // ---------- история ----------
 
-    pub fn checkpoint(&mut self) {
-        self.history.checkpoint(&self.project.rig);
+    /// Модель изменилась (в том числе промежуточно, при перетаскивании).
+    pub fn touch(&mut self) {
         self.dirty = true;
         self.edits += 1;
+    }
+
+    /// Изменилась структура или шаг истории: кроме `touch`, UI чистит кэши.
+    pub fn changed(&mut self) {
+        self.touch();
         self.revision += 1;
+    }
+
+    /// Checkpoint один раз на начало правки виджета (перетаскивание или фокус поля).
+    pub fn track(&mut self, r: &egui::Response) {
+        if r.drag_started() || r.gained_focus() {
+            self.checkpoint();
+        }
+    }
+
+    pub fn checkpoint(&mut self) {
+        self.history.checkpoint(&self.project.rig);
+        self.changed();
     }
 
     pub fn undo(&mut self) {
@@ -139,9 +152,7 @@ impl Document {
     }
 
     fn after_history(&mut self) {
-        self.dirty = true;
-        self.edits += 1;
-        self.revision += 1;
+        self.changed();
         let rig = &self.project.rig;
         self.selection.retain(|id| rig.parts.contains_key(*id));
         if self.selected.is_some_and(|id| !rig.parts.contains_key(id)) {
@@ -233,7 +244,7 @@ impl Document {
 
     pub fn add_group(&mut self) {
         self.checkpoint();
-        let id = self.project.rig.add_part("Группа", None, Vec2::ZERO, self.selected);
+        let id = self.project.rig.add_part(tr("Группа"), None, Vec2::ZERO, self.selected);
         self.select_only(Some(id));
     }
 
@@ -344,6 +355,7 @@ impl Document {
     pub fn paste_keys(&mut self) -> usize {
         let Some(si) = self.state.filter(|_| !self.clipboard.is_empty()) else { return 0 };
         let mut parts: Vec<PartId> = self.clipboard.iter().map(|c| c.0).collect();
+        parts.sort_unstable();
         parts.dedup();
         let remap = match (parts.as_slice(), self.selection.as_slice()) {
             ([from], [to]) if from != to => Some(*to),
@@ -413,9 +425,7 @@ impl Document {
         }
         if changed {
             self.history.checkpoint(&snapshot);
-            self.dirty = true;
-            self.edits += 1;
-            self.revision += 1;
+            self.changed();
         }
     }
 
@@ -432,9 +442,7 @@ impl Document {
         }
         if changed {
             self.history.checkpoint(&snapshot);
-            self.dirty = true;
-            self.edits += 1;
-            self.revision += 1;
+            self.changed();
         }
     }
 
@@ -447,14 +455,12 @@ impl Document {
     pub fn write_local(&mut self, id: PartId, t: Transform) {
         let (state, frame) = (self.state, self.frame);
         self.project.rig.set_local(id, state, frame, t);
-        self.dirty = true;
-        self.edits += 1;
+        self.touch();
     }
 
     /// Видимость без checkpoint: в эталоне — свойство части, в состоянии — переопределение.
     pub fn write_visible(&mut self, id: PartId, visible: bool) {
-        self.dirty = true;
-        self.edits += 1;
+        self.touch();
         match self.state {
             None => self.project.rig.parts[id].visible = visible,
             Some(si) => {
@@ -486,8 +492,7 @@ impl Document {
     pub fn write_effect(&mut self, id: PartId, e: ukey_core::Effect) {
         let (state, frame) = (self.state, self.frame);
         self.project.rig.set_effect(id, state, frame, e);
-        self.dirty = true;
-        self.edits += 1;
+        self.touch();
     }
 
     /// Смена точки вращения без визуального сдвига части.
@@ -497,8 +502,7 @@ impl Document {
         let rs = glam::Affine2::from_scale_angle_translation(b.scale, b.rot, Vec2::ZERO);
         part.base.pos += rs.transform_vector2(pivot - part.pivot);
         part.pivot = pivot;
-        self.dirty = true;
-        self.edits += 1;
+        self.touch();
     }
 
     // ---------- состояния ----------
@@ -545,11 +549,8 @@ impl Document {
 
     pub fn export_options(&self, padding: u32) -> ExportOptions {
         let c = self.project.canvas;
-        let area = if self.project.export_canvas {
-            ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height }
-        } else {
-            ExportArea::Trim { padding }
-        };
+        let area =
+            if self.project.export_canvas { ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height } } else { ExportArea::Trim { padding } };
         ExportOptions { area, layout: self.project.export_layout }
     }
 
@@ -566,17 +567,13 @@ impl Document {
         let key = self.sprite_key(path);
         if self.project.export_dir.as_deref() != Some(key.as_str()) {
             self.project.export_dir = Some(key);
-            self.dirty = true;
-            self.edits += 1;
+            self.touch();
         }
     }
 }
 
 pub fn load_sprite_lib(project: &Project, dir: Option<&Path>) -> SpriteLib {
-    used_sprites(&project.rig)
-        .into_iter()
-        .filter_map(|k| image::open(resolve(dir, k)).ok().map(|img| (k.to_owned(), img.to_rgba8())))
-        .collect()
+    used_sprites(&project.rig).into_iter().filter_map(|k| image::open(resolve(dir, k)).ok().map(|img| (k.to_owned(), img.to_rgba8()))).collect()
 }
 
 /// Экспорт выбранного или всех состояний. Работает со снимком проекта — можно звать из потока.

@@ -8,9 +8,9 @@ use ukey_core::{DrawItem, PartId, Transform};
 
 use super::guides::{self, GuideDrag, SnapTargets, ViewSettings};
 use crate::document::Document;
+use crate::i18n::{tf, tr};
 use crate::textures::TextureCache;
 use crate::util::{tint, to_glam};
-use crate::i18n::tr;
 
 pub struct Onion {
     pub enabled: bool,
@@ -34,7 +34,10 @@ enum Grab {
     Move,
     Rotate,
     /// Масштаб вокруг pivot: какие оси меняются.
-    Scale { x: bool, y: bool },
+    Scale {
+        x: bool,
+        y: bool,
+    },
     Pivot,
 }
 
@@ -265,7 +268,7 @@ impl Viewport {
                 let img = render_shadow(items, layer, lib, Affine2::from_scale(Vec2::splat(k)), None)?;
                 let (c, op) = (sh.color, sh.opacity.clamp(0.0, 1.0));
                 let pixels = img
-                    .alpha
+                    .px
                     .iter()
                     .map(|a| {
                         let a = (a * op).clamp(0.0, 1.0);
@@ -313,7 +316,7 @@ impl Viewport {
         draw_canvas(&painter, doc, view);
 
         let ctx = ui.ctx().clone();
-        let dir = doc.dir().map(|p| p.to_path_buf());
+        let dir = doc.dir().map(std::path::Path::to_path_buf);
         let rig = &doc.project.rig;
         let state = doc.current_state();
 
@@ -321,20 +324,20 @@ impl Viewport {
         if onion.enabled && doc.state.is_some() && !doc.playing {
             let len = doc.length() as i64;
             let wrap = state.is_some_and(|s| s.looped) && doc.frame < doc.length();
-            let mut ghost = |offset: i64, rgb: (u8, u8, u8), alpha: f32| {
+            let mut ghost = |offset: i64, color: Color32, alpha: f32| {
                 let f = doc.frame as i64 + offset;
                 let f = if wrap { f.rem_euclid(len) } else { f };
                 if f < 0 || f == doc.frame as i64 {
                     return;
                 }
                 let items = rig.evaluate(state, f as f32);
-                draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Look::Ghost(tint(rgb.0, rgb.1, rgb.2, alpha)));
+                draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Look::Ghost(tint(color.r(), color.g(), color.b(), alpha)));
             };
             for k in (1..=onion.before as i64).rev() {
-                ghost(-k, (255, 90, 90), 0.4 / k as f32);
+                ghost(-k, crate::theme::GHOST_BEFORE, 0.4 / k as f32);
             }
             for k in (1..=onion.after as i64).rev() {
-                ghost(k, (90, 255, 140), 0.4 / k as f32);
+                ghost(k, crate::theme::GHOST_AFTER, 0.4 / k as f32);
             }
         }
 
@@ -374,7 +377,7 @@ impl Viewport {
 
         // кнопка сброса камеры в углу вьюпорта
         let btn = Rect::from_min_size(rect.right_top() + egui::vec2(-34.0, guides::RULER + 6.0), egui::vec2(28.0, 26.0));
-        let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text("Сбросить камеру");
+        let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text(tr("Сбросить камеру"));
         if home.clicked() {
             self.reset_camera();
         }
@@ -382,7 +385,7 @@ impl Viewport {
         painter.text(
             rect.left_bottom() + egui::vec2(guides::RULER + 8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
-            crate::i18n::tf("{}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки", &[&format!("{:.0}", self.zoom * 100.0)]),
+            tf("{}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки", &[&format!("{:.0}", self.zoom * 100.0)]),
             crate::theme::body(),
             crate::theme::p().viewport_text,
         );
@@ -401,7 +404,7 @@ impl Viewport {
         let g = doc.project.rig.parts[id].effect.gradient;
         let a = to_pos(view.transform_point2(world.transform_point2(g.from)));
         let b = to_pos(view.transform_point2(world.transform_point2(g.to)));
-        let accent = Color32::from_rgb(0, 200, 230);
+        let accent = crate::theme::GUIDE;
         painter.line_segment([a, b], Stroke::new(1.5, accent));
         painter.circle(a, 6.0, Color32::WHITE, Stroke::new(2.0, accent));
         painter.circle(b, 6.0, crate::theme::p().handle_fill, Stroke::new(2.0, accent));
@@ -431,8 +434,7 @@ impl Viewport {
             } else {
                 g.to = local;
             }
-            doc.dirty = true;
-            doc.edits += 1;
+            doc.touch();
         }
         if resp.drag_stopped() {
             self.grad_drag = None;
@@ -460,8 +462,7 @@ impl Viewport {
                 if let Some((axis, index)) = guides::hit(rect, p, &doc.project.guides, view, &self.settings) {
                     self.settings.guides = true;
                     self.guide_drag = Some(guides::begin(&mut doc.project.guides, axis, index, to_world(p)));
-                    doc.dirty = true;
-                    doc.edits += 1;
+                    doc.touch();
                 }
             }
         }
@@ -591,14 +592,7 @@ impl Viewport {
         snap_points.push(world.transform_point2(pivot_img));
 
         let targets = if grab == Grab::Pivot { Vec::new() } else { doc.selected_roots().into_iter().map(target).collect() };
-        self.gesture = Some(Gesture {
-            grab,
-            primary: target(id),
-            pivot_world: world.transform_point2(pivot_img),
-            ptr_start: w,
-            targets,
-            snap_points,
-        });
+        self.gesture = Some(Gesture { grab, primary: target(id), pivot_world: world.transform_point2(pivot_img), ptr_start: w, targets, snap_points });
     }
 }
 
@@ -703,11 +697,16 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
     let r = Rect::from_min_max(min, max);
     let active = doc.project.export_canvas;
     painter.rect_filled(r, 0.0, if active { crate::theme::p().canvas } else { crate::theme::p().canvas_off });
-    painter.rect_stroke(r, 0.0, Stroke::new(1.0, if active { crate::theme::p().canvas_stroke } else { crate::theme::p().canvas_stroke_off }), egui::StrokeKind::Outside);
+    painter.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(1.0, if active { crate::theme::p().canvas_stroke } else { crate::theme::p().canvas_stroke_off }),
+        egui::StrokeKind::Outside,
+    );
     painter.text(
         r.left_top() + egui::vec2(0.0, -4.0),
         egui::Align2::LEFT_BOTTOM,
-        crate::i18n::tf("холст {}×{}{}", &[&c.width, &c.height, &(if active { "" } else { tr(" (экспорт по содержимому)") })]),
+        tf("холст {}×{}{}", &[&c.width, &c.height, &(if active { "" } else { tr(" (экспорт по содержимому)") })]),
         crate::theme::body(),
         crate::theme::p().viewport_text,
     );
@@ -730,7 +729,13 @@ fn draw_gizmo(painter: &egui::Painter, f: &Frame, color: Color32, locked: bool) 
         painter.add(Shape::closed_line(pts.to_vec(), stroke));
         for (h, _, _) in f.handles() {
             let c = f.img_to_screen(h);
-            painter.rect(Rect::from_center_size(c, egui::vec2(HANDLE * 2.0, HANDLE * 2.0)), 1.0, crate::theme::p().handle_fill, stroke, egui::StrokeKind::Middle);
+            painter.rect(
+                Rect::from_center_size(c, egui::vec2(HANDLE * 2.0, HANDLE * 2.0)),
+                1.0,
+                crate::theme::p().handle_fill,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
         }
     }
     let pivot = f.img_to_screen(f.pivot);
@@ -784,12 +789,8 @@ fn draw_items(
                 let uv = Vec2::new(i as f32 / N as f32, j as f32 / N as f32);
                 let world = it.world.transform_point2(uv * size);
                 let k = ukey_core::effects::mask_factor(&it.masks, world);
-                let col = Color32::from_rgba_premultiplied(
-                    (c.r() as f32 * k) as u8,
-                    (c.g() as f32 * k) as u8,
-                    (c.b() as f32 * k) as u8,
-                    (c.a() as f32 * k) as u8,
-                );
+                let col =
+                    Color32::from_rgba_premultiplied((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8, (c.a() as f32 * k) as u8);
                 mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(view.transform_point2(world)), uv: Pos2::new(uv.x, uv.y), color: col });
             }
         }

@@ -13,7 +13,11 @@ use ukey_core::{Easing, Offset, Project, State};
 fn rect_img(w: u32, h: u32, c: [u8; 3]) -> RgbaImage {
     RgbaImage::from_fn(w, h, |x, y| {
         let edge = x == 0 || y == 0 || x == w - 1 || y == h - 1;
-        if edge { Rgba([20, 20, 20, 255]) } else { Rgba([c[0], c[1], c[2], 255]) }
+        if edge {
+            Rgba([20, 20, 20, 255])
+        } else {
+            Rgba([c[0], c[1], c[2], 255])
+        }
     })
 }
 
@@ -21,7 +25,13 @@ fn circle_img(d: u32, c: [u8; 3]) -> RgbaImage {
     let r = d as f32 / 2.0;
     RgbaImage::from_fn(d, d, |x, y| {
         let dist = Vec2::new(x as f32 + 0.5 - r, y as f32 + 0.5 - r).length();
-        if dist > r { Rgba([0, 0, 0, 0]) } else if dist > r - 1.5 { Rgba([20, 20, 20, 255]) } else { Rgba([c[0], c[1], c[2], 255]) }
+        if dist > r {
+            Rgba([0, 0, 0, 0])
+        } else if dist > r - 1.5 {
+            Rgba([20, 20, 20, 255])
+        } else {
+            Rgba([c[0], c[1], c[2], 255])
+        }
     })
 }
 
@@ -79,7 +89,7 @@ fn main() -> anyhow::Result<()> {
     rig.states.push(wave);
 
     let project_path = dir.join("demo.ukey");
-    p.save(&project_path)?;
+    p.save(&project_path, None)?;
     let out = dir.join("export");
     let c = p.canvas;
     let opts = ExportOptions { area: ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height }, layout: Default::default() };
