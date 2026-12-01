@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use slotmap::{new_key_type, SecondaryMap, SlotMap};
 
 use crate::anim::PartTracks;
-use crate::effects::{ColorXform, DropShadow, Effect, FxOffset, Mask};
+use crate::effects::{ColorXform, DropShadow, Effect, FxOffset, Mask, Outline};
 use crate::transform::{Offset, Transform};
 
 new_key_type! {
@@ -105,17 +105,26 @@ pub struct DrawItem<'a> {
     pub color: ColorXform,
     /// Градиентные маски части и её родителей.
     pub masks: Vec<Mask>,
-    /// Тени, в силуэт которых входит элемент: от внешней части к самой части.
-    pub shadows: Vec<ShadowOwner>,
+    /// Тени и контуры, в силуэт которых входит элемент: от внешней части к самой части.
+    pub layers: Vec<LayerOwner>,
     /// Итоговое размытие с учётом родителей, мировые пиксели (0 — резко).
     pub blur: f32,
+    /// Итоговый размер пикселя пикселизации (крупнейший из своего и родителей), 0 — нет.
+    pub pixelate: f32,
 }
 
-/// Часть с включённой тенью, в поддереве которой лежит элемент.
+/// Эффект по силуэту поддерева.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ShadowOwner {
+pub enum LayerFx {
+    Shadow(DropShadow),
+    Outline(Outline),
+}
+
+/// Часть с тенью или контуром, в поддереве которой лежит элемент.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayerOwner {
     pub part: PartId,
-    pub shadow: DropShadow,
+    pub fx: LayerFx,
 }
 
 /// Что наследуется при обходе дерева.
@@ -124,8 +133,9 @@ struct Visit {
     world: Affine2,
     color: ColorXform,
     masks: Vec<Mask>,
-    shadows: Vec<ShadowOwner>,
+    layers: Vec<LayerOwner>,
     blur: f32,
+    pixelate: f32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -345,9 +355,9 @@ impl Rig {
             .roots
             .iter()
             .rev()
-            .map(|r| Visit { id: *r, world: Affine2::IDENTITY, color: ColorXform::IDENTITY, masks: Vec::new(), shadows: Vec::new(), blur: 0.0 })
+            .map(|r| Visit { id: *r, world: Affine2::IDENTITY, color: ColorXform::IDENTITY, masks: Vec::new(), layers: Vec::new(), blur: 0.0, pixelate: 0.0 })
             .collect();
-        while let Some(Visit { id, world: parent, color: parent_color, mut masks, mut shadows, blur: parent_blur }) = stack.pop() {
+        while let Some(Visit { id, world: parent, color: parent_color, mut masks, mut layers, blur: parent_blur, pixelate: parent_pixelate }) = stack.pop() {
             // Невидимая часть скрывает и потомков — как у слоёв в редакторах.
             if !self.visible_of(id, state) {
                 continue;
@@ -357,31 +367,37 @@ impl Rig {
             let effect = self.effect_of(id, state, frame);
             let color = ColorXform::then_parent(&effect.xform(), &parent_color);
             // размытия складываются как гауссы: σ² суммируются
-            let own_blur = effect.active().blur;
-            let blur = (parent_blur * parent_blur + own_blur * own_blur).sqrt();
+            let active = effect.active();
+            let blur = (parent_blur * parent_blur + active.blur * active.blur).sqrt();
+            // вложенная пикселизация не дробит крупную: берётся крупнейший пиксель
+            let pixelate = parent_pixelate.max(active.pixelate);
             let g = part.effect.gradient;
             let own = g.on.then(|| Mask { world_to_local: world.inverse(), from: g.from, to: g.to });
             let sprite = self.sprite_of(id, state);
-            let sh = part.effect.shadow;
-            let own_shadow = sh.on.then_some(ShadowOwner { part: id, shadow: sh });
+            // тень и контур: по силуэту части, а если так задано (или это группа) — и детей
+            let fx = part.effect;
+            let own_layers: Vec<(LayerOwner, bool)> = [
+                fx.shadow.on.then_some((LayerOwner { part: id, fx: LayerFx::Shadow(fx.shadow) }, fx.shadow.children)),
+                fx.outline.on.then_some((LayerOwner { part: id, fx: LayerFx::Outline(fx.outline) }, fx.outline.children)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             if let Some(sprite) = sprite.filter(|_| color.alpha > 0.0) {
                 let mut item_masks = masks.clone();
                 item_masks.extend(own);
                 let order = out.len();
-                let mut item_shadows = shadows.clone();
-                item_shadows.extend(own_shadow);
-                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, shadows: item_shadows, blur };
+                let mut item_layers = layers.clone();
+                item_layers.extend(own_layers.iter().map(|(o, _)| *o));
+                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, layers: item_layers, blur, pixelate };
                 out.push((self.z_of(id, state), order, item));
             }
             // детям маска передаётся, если это группа или так задано
             if g.affect_children || sprite.is_none() {
                 masks.extend(own);
             }
-            // тень — от детей тоже, если так задано; у группы без этого тени не было бы
-            if sh.children || sprite.is_none() {
-                shadows.extend(own_shadow);
-            }
-            stack.extend(part.children.iter().rev().map(|c| Visit { id: *c, world, color, masks: masks.clone(), shadows: shadows.clone(), blur }));
+            layers.extend(own_layers.iter().filter(|(_, children)| *children || sprite.is_none()).map(|(o, _)| *o));
+            stack.extend(part.children.iter().rev().map(|c| Visit { id: *c, world, color, masks: masks.clone(), layers: layers.clone(), blur, pixelate }));
         }
         out.sort_by_key(|(z, order, _)| (*z, *order));
         out.into_iter().map(|(_, _, d)| d).collect()

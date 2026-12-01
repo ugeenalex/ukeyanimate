@@ -3,7 +3,7 @@
 
 use egui::{Color32, Rect, Sense, Ui};
 use glam::Vec2;
-use ukey_core::{Effect, PartId};
+use ukey_core::{Effect, OutlinePos, PartId};
 
 use crate::document::{Document, FxTab};
 use crate::i18n::{tf, tr};
@@ -21,8 +21,10 @@ fn label(tab: FxTab) -> &'static str {
         FxTab::Brightness => tr("Яркость"),
         FxTab::Tint => tr("Тон"),
         FxTab::Blur => tr("Размытие"),
+        FxTab::Pixelate => tr("Пикселизация"),
         FxTab::Gradient => tr("Градиентная прозрачность"),
         FxTab::Shadow => tr("Тень"),
+        FxTab::Outline => tr("Контур"),
     }
 }
 
@@ -32,8 +34,10 @@ fn enabled(e: &Effect, tab: FxTab) -> bool {
         FxTab::Brightness => e.brightness_on,
         FxTab::Tint => e.tint_on,
         FxTab::Blur => e.blur_on,
+        FxTab::Pixelate => e.pixelate_on,
         FxTab::Gradient => e.gradient.on,
         FxTab::Shadow => e.shadow.on,
+        FxTab::Outline => e.outline.on,
     }
 }
 
@@ -43,8 +47,10 @@ fn set_enabled(e: &mut Effect, tab: FxTab, on: bool) {
         FxTab::Brightness => e.brightness_on = on,
         FxTab::Tint => e.tint_on = on,
         FxTab::Blur => e.blur_on = on,
+        FxTab::Pixelate => e.pixelate_on = on,
         FxTab::Gradient => e.gradient.on = on,
         FxTab::Shadow => e.shadow.on = on,
+        FxTab::Outline => e.outline.on = on,
     }
 }
 
@@ -76,7 +82,7 @@ pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
     list.add_space(4.0);
     egui::ScrollArea::vertical().id_salt("fx-list").auto_shrink([false, false]).show(&mut list, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        for tab in [FxTab::Alpha, FxTab::Brightness, FxTab::Tint, FxTab::Blur, FxTab::Gradient, FxTab::Shadow] {
+        for tab in [FxTab::Alpha, FxTab::Brightness, FxTab::Tint, FxTab::Blur, FxTab::Pixelate, FxTab::Gradient, FxTab::Shadow, FxTab::Outline] {
             let mut e = doc.project.rig.parts[id].effect;
             let on = enabled(&e, tab);
             let selected = doc.fx_tab == tab;
@@ -158,6 +164,15 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let r = row(ui, tr("Радиус"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, slider_w));
             doc.track(&r);
             changed |= r.changed();
+        }
+        FxTab::Pixelate => {
+            ui.label(egui::RichText::new(tr("Сетка — от угла холста, общая для всех слоёв; анимируется ключами в состояниях")).color(theme::p().text_weak));
+            let r = row(ui, tr("Размер пикселя"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0, slider_w));
+            doc.track(&r);
+            if r.changed() {
+                e.pixelate = e.pixelate.max(1.0);
+                changed = true;
+            }
         }
         FxTab::Gradient => {
             ui.label(egui::RichText::new(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте.")).color(theme::p().text_weak));
@@ -251,6 +266,41 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 doc.track(&r);
                 changed |= r.changed();
             }
+        }
+        FxTab::Outline => {
+            ui.label(egui::RichText::new(tr("Обводка по силуэту слоя вместе с содержимым")).color(theme::p().text_weak));
+            row(ui, tr("Цвет"), |ui| {
+                let r = ui.color_edit_button_srgb(&mut e.outline.color);
+                if r.clicked() {
+                    doc.checkpoint();
+                }
+                changed |= r.changed();
+            });
+            let r = row(ui, tr("Толщина"), |ui| widgets::px_slider(ui, &mut e.outline.width, 30.0, 1, slider_w));
+            doc.track(&r);
+            changed |= r.changed();
+            row(ui, tr("Положение"), |ui| {
+                for (pos, name) in [(OutlinePos::Outside, tr("Снаружи")), (OutlinePos::Center, tr("Посередине")), (OutlinePos::Inside, tr("Внутри"))]
+                {
+                    if ui.selectable_label(e.outline.position == pos, name).clicked() && e.outline.position != pos {
+                        doc.checkpoint();
+                        e.outline.position = pos;
+                        changed = true;
+                    }
+                }
+            });
+            let has_sprite = doc.project.rig.parts[id].sprite.is_some();
+            row(ui, tr("Дочерние"), |ui| {
+                let mut v = e.outline.children || !has_sprite;
+                let r = ui
+                    .add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("входят в силуэт")))
+                    .on_hover_text(tr("Выключите, чтобы обвести только сам слой. У папки контур всегда по содержимому"));
+                if r.changed() {
+                    doc.checkpoint();
+                    e.outline.children = v;
+                    changed = true;
+                }
+            });
         }
     }
     if changed {

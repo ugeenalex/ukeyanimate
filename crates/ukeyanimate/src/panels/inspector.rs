@@ -443,6 +443,10 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
         let r = row(ui, tr("Размытие"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, w));
         doc.track(&r);
         changed |= r.changed();
+        // 0 — без пикселизации
+        let r = row(ui, tr("Пикселизация"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0, w));
+        doc.track(&r);
+        changed |= r.changed();
         row(ui, tr("Цвет тона"), |ui| {
             let r = ui.color_edit_button_srgb(&mut e.tint);
             if r.clicked() {

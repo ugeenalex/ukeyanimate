@@ -101,7 +101,7 @@ impl Preview {
         let view = Affine2::from_scale(Vec2::splat(k)) * view;
 
         let items = rig.evaluate(state, doc.frame as f32);
-        let img = render_items(&items, lib, view, rw, rh);
+        let img = render_items(&items, lib, view, rw, rh, c.world_min());
         let color = egui::ColorImage::from_rgba_unmultiplied([rw as usize, rh as usize], img.as_raw());
         match &mut self.tex {
             Some(t) => t.set(color, egui::TextureOptions::LINEAR),

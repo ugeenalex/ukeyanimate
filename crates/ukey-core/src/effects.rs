@@ -1,6 +1,7 @@
-//! Цветовые эффекты части: прозрачность, яркость, тон (как Colour effect в Animate).
-//! Все сводятся к аффинному преобразованию цвета `rgb' = rgb·mul + add`, `a' = a·alpha`,
-//! поэтому эффекты групп просто компонуются вниз по дереву.
+//! Эффекты части. Цветовые — прозрачность, яркость, тон (как Colour effect в Animate) —
+//! сводятся к аффинному преобразованию цвета `rgb' = rgb·mul + add`, `a' = a·alpha`,
+//! поэтому эффекты групп просто компонуются вниз по дереву. Остальные (размытие, пикселизация,
+//! тень, контур, градиент) считаются CPU-рендером в `export`.
 
 use glam::{Affine2, Vec2};
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,53 @@ impl DropShadow {
     }
 }
 
+/// Где лежит контур относительно края силуэта.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OutlinePos {
+    #[default]
+    Outside,
+    Center,
+    Inside,
+}
+
+/// Контур по силуэту части (вместе с содержимым, если `children`).
+/// Внешний рисуется под поддеревом, по центру и внутренний — поверх него.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Outline {
+    pub on: bool,
+    pub color: [u8; 3],
+    /// Толщина в мировых пикселях.
+    pub width: f32,
+    pub position: OutlinePos,
+    /// Дочерние части входят в силуэт. У группы — всегда.
+    pub children: bool,
+}
+
+impl Default for Outline {
+    fn default() -> Self {
+        Self { on: false, color: [20, 20, 24], width: 3.0, position: OutlinePos::Outside, children: true }
+    }
+}
+
+impl Outline {
+    /// Рисуется поверх поддерева (иначе — под ним).
+    pub fn on_top(&self) -> bool {
+        self.position != OutlinePos::Outside
+    }
+
+    /// Насколько контур выходит за силуэт.
+    pub fn spread(&self) -> f32 {
+        match self.position {
+            OutlinePos::Outside => self.width,
+            OutlinePos::Center => self.width * 0.5,
+            OutlinePos::Inside => 0.0,
+        }
+        .max(0.0)
+            + 1.0
+    }
+}
+
 /// Маска, готовая к применению: мир → координаты владельца.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mask {
@@ -101,13 +149,16 @@ struct EffectFile {
     brightness_on: Option<bool>,
     tint_on: Option<bool>,
     blur_on: Option<bool>,
+    pixelate_on: bool,
     alpha: f32,
     brightness: f32,
     tint: [u8; 3],
     tint_amount: f32,
     blur: f32,
+    pixelate: f32,
     gradient: GradientMask,
     shadow: DropShadow,
+    outline: Outline,
 }
 
 impl Default for EffectFile {
@@ -118,13 +169,16 @@ impl Default for EffectFile {
             brightness_on: None,
             tint_on: None,
             blur_on: None,
+            pixelate_on: false,
             alpha: d.alpha,
             brightness: d.brightness,
             tint: d.tint,
             tint_amount: d.tint_amount,
             blur: d.blur,
+            pixelate: d.pixelate,
             gradient: d.gradient,
             shadow: d.shadow,
+            outline: d.outline,
         }
     }
 }
@@ -136,13 +190,16 @@ impl From<EffectFile> for Effect {
             brightness_on: f.brightness_on.unwrap_or(f.brightness.abs() > 1e-4),
             tint_on: f.tint_on.unwrap_or(f.tint_amount.abs() > 1e-4),
             blur_on: f.blur_on.unwrap_or(f.blur > 1e-3),
+            pixelate_on: f.pixelate_on,
             alpha: f.alpha,
             brightness: f.brightness,
             tint: f.tint,
             tint_amount: f.tint_amount,
             blur: f.blur,
+            pixelate: f.pixelate,
             gradient: f.gradient,
             shadow: f.shadow,
+            outline: f.outline,
         }
     }
 }
@@ -156,6 +213,7 @@ pub struct Effect {
     pub brightness_on: bool,
     pub tint_on: bool,
     pub blur_on: bool,
+    pub pixelate_on: bool,
     /// 0..1
     pub alpha: f32,
     /// -1..1: минус — к чёрному, плюс — к белому.
@@ -165,8 +223,12 @@ pub struct Effect {
     pub tint_amount: f32,
     /// Размытие слоя в мировых пикселях (≈ 2σ), действует и на потомков.
     pub blur: f32,
+    /// Размер «пикселя» в мировых пикселях; сетка — от левого верхнего угла холста.
+    /// Действует и на потомков. Выключенный эффект — 0.
+    pub pixelate: f32,
     pub gradient: GradientMask,
     pub shadow: DropShadow,
+    pub outline: Outline,
 }
 
 impl Default for Effect {
@@ -176,13 +238,16 @@ impl Default for Effect {
             brightness_on: false,
             tint_on: false,
             blur_on: false,
+            pixelate_on: false,
             alpha: 1.0,
             brightness: 0.0,
             tint: [255, 80, 80],
             tint_amount: 0.0,
             blur: 0.0,
+            pixelate: 8.0,
             gradient: GradientMask::default(),
             shadow: DropShadow::default(),
+            outline: Outline::default(),
         }
     }
 }
@@ -196,13 +261,22 @@ impl Effect {
             brightness: if self.brightness_on { self.brightness } else { d.brightness },
             tint_amount: if self.tint_on { self.tint_amount } else { d.tint_amount },
             blur: if self.blur_on { self.blur } else { d.blur },
+            // у пикселизации нейтральное значение не совпадает со стартовым (8 px)
+            pixelate: if self.pixelate_on { self.pixelate } else { 0.0 },
             ..*self
         }
     }
 
     pub fn is_identity(&self) -> bool {
         let a = self.active();
-        (a.alpha - 1.0).abs() < 1e-4 && a.brightness.abs() < 1e-4 && a.tint_amount.abs() < 1e-4 && a.blur < 1e-3 && !self.gradient.on && !self.shadow.on
+        (a.alpha - 1.0).abs() < 1e-4
+            && a.brightness.abs() < 1e-4
+            && a.tint_amount.abs() < 1e-4
+            && a.blur < 1e-3
+            && a.pixelate <= 1.0
+            && !self.gradient.on
+            && !self.shadow.on
+            && !self.outline.on
     }
 
     /// Активные значения плюс смещение ключей состояния.
@@ -213,10 +287,12 @@ impl Effect {
             brightness: (a.brightness + off.brightness).clamp(-1.0, 1.0),
             tint_amount: (a.tint_amount + off.tint_amount).clamp(0.0, 1.0),
             blur: (a.blur + off.blur).max(0.0),
+            pixelate: (a.pixelate + off.pixelate).max(0.0),
             alpha_on: true,
             brightness_on: true,
             tint_on: true,
             blur_on: true,
+            pixelate_on: true,
             ..*self
         }
     }
@@ -253,6 +329,7 @@ pub struct FxOffset {
     pub brightness: f32,
     pub tint_amount: f32,
     pub blur: f32,
+    pub pixelate: f32,
 }
 
 impl FxOffset {
@@ -264,6 +341,7 @@ impl FxOffset {
             brightness: target.brightness - b.brightness,
             tint_amount: target.tint_amount - b.tint_amount,
             blur: target.blur - b.blur,
+            pixelate: target.pixelate - b.pixelate,
         }
     }
 }
@@ -275,6 +353,7 @@ impl Lerp for FxOffset {
             brightness: a.brightness + (b.brightness - a.brightness) * t,
             tint_amount: a.tint_amount + (b.tint_amount - a.tint_amount) * t,
             blur: a.blur + (b.blur - a.blur) * t,
+            pixelate: a.pixelate + (b.pixelate - a.pixelate) * t,
         }
     }
 }

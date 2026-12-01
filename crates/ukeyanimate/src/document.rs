@@ -21,8 +21,10 @@ pub enum FxTab {
     Brightness,
     Tint,
     Blur,
+    Pixelate,
     Gradient,
     Shadow,
+    Outline,
 }
 
 /// Открытый проект + состояние редактирования. Все изменения модели идут через методы,
@@ -560,7 +562,7 @@ impl Document {
         let c = self.project.canvas;
         let area =
             if self.project.export_canvas { ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height } } else { ExportArea::Trim { padding } };
-        ExportOptions { area, layout: self.project.export_layout }
+        ExportOptions { area, layout: self.project.export_layout, grid: c.world_min() }
     }
 
     /// Папка экспорта: сохранённая в проекте или `export` рядом с файлом проекта.

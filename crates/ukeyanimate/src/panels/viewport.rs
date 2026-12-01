@@ -3,8 +3,8 @@ use std::hash::{Hash, Hasher};
 
 use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke};
 use glam::{Affine2, Vec2};
-use ukey_core::export::{render_blurred, render_shadow, shadow_layers, MIN_BLUR};
-use ukey_core::{DrawItem, PartId, Transform};
+use ukey_core::export::{effect_layers, needs_filter, render_filtered, render_layer, EffectImage};
+use ukey_core::{DrawItem, LayerFx, PartId, Transform};
 
 use super::guides::{self, GuideDrag, SnapTargets, ViewSettings};
 use crate::document::Document;
@@ -90,8 +90,10 @@ impl Default for Viewport {
 /// Чья и какая текстура эффекта.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum FxKey {
-    Shadow(PartId),
-    Blur(PartId),
+    /// Тень (0) или контур (1) части.
+    Layer(PartId, u8),
+    /// Элемент с размытием или пикселизацией.
+    Filter(PartId),
 }
 
 /// Готовая текстура эффекта и её прямоугольник в мире.
@@ -113,8 +115,10 @@ struct FxDraw {
 
 #[derive(Default)]
 struct FxDraws {
-    shadows: Vec<FxDraw>,
-    blurred: Vec<FxDraw>,
+    /// Тени и контуры: перед элементом `index` (или после всех, если `index` = длине списка).
+    layers: Vec<FxDraw>,
+    /// Размытые и пикселизованные элементы: вместо элемента `index`.
+    filtered: Vec<FxDraw>,
 }
 
 /// Хэш того, от чего зависит картинка элемента.
@@ -209,26 +213,34 @@ impl Viewport {
     }
 
     /// Берёт текстуру из кэша или строит её заново через `build` (пиксели, размер, мир. min, мир. max).
+    /// Берёт текстуру из кэша или строит её заново через `build` (картинка эффекта в пространстве
+    /// `scale(k)`): премультиплицированные пиксели переводятся в мир делением на `k`.
     fn fx_texture(
         &mut self,
         ctx: &egui::Context,
         id: FxKey,
         key: u64,
-        build: impl FnOnce() -> Option<(Vec<Color32>, [usize; 2], Vec2, Vec2)>,
+        k: f32,
+        options: egui::TextureOptions,
+        build: impl FnOnce() -> Option<EffectImage>,
     ) -> Option<(egui::TextureId, Vec2, Vec2)> {
         if self.fx_cache.get(&id).is_none_or(|t| t.key != key) {
             let old = self.fx_cache.remove(&id).and_then(|t| t.handle);
             let entry = match build() {
-                Some((pixels, size, min, max)) => {
+                Some(img) => {
+                    let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    let pixels = img.px.iter().map(|p| Color32::from_rgba_premultiplied(to8(p[0]), to8(p[1]), to8(p[2]), to8(p[3]))).collect();
+                    let size = [img.w as usize, img.h as usize];
                     let color = egui::ColorImage { size, source_size: egui::vec2(size[0] as f32, size[1] as f32), pixels };
                     let handle = match old {
                         Some(mut hd) => {
-                            hd.set(color, egui::TextureOptions::LINEAR);
+                            hd.set(color, options);
                             hd
                         }
-                        None => ctx.load_texture("fx", color, egui::TextureOptions::LINEAR),
+                        None => ctx.load_texture("fx", color, options),
                     };
-                    FxTex { key, handle: Some(handle), min, max }
+                    let min = Vec2::new(img.x as f32, img.y as f32) / k;
+                    FxTex { key, handle: Some(handle), min, max: min + Vec2::new(img.w as f32, img.h as f32) / k }
                 }
                 None => FxTex { key, handle: None, min: Vec2::ZERO, max: Vec2::ZERO },
             };
@@ -238,68 +250,63 @@ impl Viewport {
         t.handle.as_ref().map(|hd| (hd.id(), t.min, t.max))
     }
 
-    /// Тени и размытые элементы текущего кадра. Считаются тем же CPU-рендером, что и экспорт,
-    /// и кэшируются, пока не изменится их вход.
-    fn fx_draws(&mut self, ctx: &egui::Context, tex: &mut TextureCache, dir: Option<&std::path::Path>, items: &[DrawItem<'_>]) -> FxDraws {
-        let layers = shadow_layers(items);
-        self.fx_cache.retain(|k, _| match k {
-            FxKey::Shadow(p) => layers.iter().any(|l| l.owner == *p),
-            FxKey::Blur(p) => items.iter().any(|it| it.part == *p && it.blur > MIN_BLUR),
+    /// Тени, контуры и элементы с размытием или пикселизацией текущего кадра. Считаются тем же
+    /// CPU-рендером, что и экспорт, и кэшируются, пока не изменится их вход.
+    /// `grid` — начало сетки пикселизации (левый верхний угол холста).
+    fn fx_draws(&mut self, ctx: &egui::Context, tex: &mut TextureCache, dir: Option<&std::path::Path>, items: &[DrawItem<'_>], grid: Vec2) -> FxDraws {
+        let layers = effect_layers(items);
+        let kind = |fx: &LayerFx| match fx {
+            LayerFx::Shadow(_) => 0u8,
+            LayerFx::Outline(_) => 1,
+        };
+        self.fx_cache.retain(|key, _| match key {
+            FxKey::Layer(p, k) => layers.iter().any(|l| l.owner == *p && kind(&l.fx) == *k),
+            FxKey::Filter(p) => items.iter().any(|it| it.part == *p && needs_filter(it)),
         });
         let mut out = FxDraws::default();
-        // сильно размытое можно считать в половинном разрешении
-        let scale_for = |blur: f32| if blur > 8.0 { 0.5f32 } else { 1.0 };
 
         for layer in &layers {
-            let sh = layer.shadow;
-            let k = scale_for(sh.blur);
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            k.to_bits().hash(&mut h);
-            (sh.color, sh.opacity.to_bits(), sh.angle.to_bits(), sh.distance.to_bits(), sh.blur.to_bits(), sh.children, sh.clip).hash(&mut h);
             // с обрезкой тень зависит и от всего, что нарисовано под ней
-            let below = if sh.clip { 0..layer.before } else { 0..0 };
+            let (k, below) = match layer.fx {
+                LayerFx::Shadow(sh) => {
+                    (sh.color, sh.opacity.to_bits(), sh.angle.to_bits(), sh.distance.to_bits(), sh.blur.to_bits(), sh.children, sh.clip).hash(&mut h);
+                    // сильно размытую тень можно считать в половинном разрешении
+                    (if sh.blur > 8.0 { 0.5f32 } else { 1.0 }, if sh.clip { 0..layer.at } else { 0..0 })
+                }
+                LayerFx::Outline(o) => {
+                    (o.color, o.width.to_bits(), o.position, o.children).hash(&mut h);
+                    (1.0, 0..0)
+                }
+            };
+            k.to_bits().hash(&mut h);
             for i in layer.members.iter().copied().chain(below.clone()) {
                 i.hash(&mut h);
                 hash_item(&items[i], &mut h);
             }
-            let key = h.finish();
-            let found = self.fx_texture(ctx, FxKey::Shadow(layer.owner), key, || {
+            let found = self.fx_texture(ctx, FxKey::Layer(layer.owner, kind(&layer.fx)), h.finish(), k, egui::TextureOptions::LINEAR, || {
                 let lib = tex.cpu_lib(dir, layer.members.iter().copied().chain(below).map(|i| items[i].sprite));
-                let img = render_shadow(items, layer, lib, Affine2::from_scale(Vec2::splat(k)), None)?;
-                let (c, op) = (sh.color, sh.opacity.clamp(0.0, 1.0));
-                let pixels = img
-                    .px
-                    .iter()
-                    .map(|a| {
-                        let a = (a * op).clamp(0.0, 1.0);
-                        let ch = |v: u8| (v as f32 * a + 0.5) as u8;
-                        Color32::from_rgba_premultiplied(ch(c[0]), ch(c[1]), ch(c[2]), (a * 255.0 + 0.5) as u8)
-                    })
-                    .collect();
-                let min = Vec2::new(img.x as f32, img.y as f32) / k;
-                Some((pixels, [img.w as usize, img.h as usize], min, min + Vec2::new(img.w as f32, img.h as f32) / k))
+                render_layer(items, layer, lib, Affine2::from_scale(Vec2::splat(k)), None)
             });
             if let Some((texture, min, max)) = found {
-                out.shadows.push(FxDraw { index: layer.before, texture, min, max });
+                out.layers.push(FxDraw { index: layer.at, texture, min, max });
             }
         }
 
-        for (index, it) in items.iter().enumerate().filter(|(_, it)| it.blur > MIN_BLUR) {
-            let k = scale_for(it.blur);
+        for (index, it) in items.iter().enumerate().filter(|(_, it)| needs_filter(it)) {
+            // пиксели должны остаться резкими — считаем 1:1 и рисуем без сглаживания
+            let pixelated = it.pixelate > 1.0;
+            let k = if !pixelated && it.blur > 8.0 { 0.5f32 } else { 1.0 };
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            k.to_bits().hash(&mut h);
+            (k.to_bits(), it.pixelate.to_bits(), grid.x.to_bits(), grid.y.to_bits()).hash(&mut h);
             hash_item(it, &mut h);
-            let key = h.finish();
-            let found = self.fx_texture(ctx, FxKey::Blur(it.part), key, || {
+            let options = if pixelated { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
+            let found = self.fx_texture(ctx, FxKey::Filter(it.part), h.finish(), k, options, || {
                 let lib = tex.cpu_lib(dir, [it.sprite]);
-                let b = render_blurred(it, lib, Affine2::from_scale(Vec2::splat(k)), None)?;
-                let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                let pixels = b.px.iter().map(|p| Color32::from_rgba_premultiplied(to8(p[0]), to8(p[1]), to8(p[2]), to8(p[3]))).collect();
-                let min = Vec2::new(b.x as f32, b.y as f32) / k;
-                Some((pixels, [b.w as usize, b.h as usize], min, min + Vec2::new(b.w as f32, b.h as f32) / k))
+                render_filtered(it, lib, Affine2::from_scale(Vec2::splat(k)), None, grid)
             });
             if let Some((texture, min, max)) = found {
-                out.blurred.push(FxDraw { index, texture, min, max });
+                out.filtered.push(FxDraw { index, texture, min, max });
             }
         }
         out
@@ -342,7 +349,7 @@ impl Viewport {
         }
 
         let items = rig.evaluate(state, doc.frame as f32);
-        let fx = self.fx_draws(&ctx, tex, dir.as_deref(), &items);
+        let fx = self.fx_draws(&ctx, tex, dir.as_deref(), &items, doc.project.canvas.world_min());
         draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Look::Effects(&fx));
 
         // остальные выделенные — тонкой рамкой, основная — с ручками
@@ -805,11 +812,11 @@ fn draw_items(
         Shape::mesh(mesh)
     };
     for (index, it) in items.iter().enumerate() {
-        for d in fx_draws.shadows.iter().filter(|d| d.index == index) {
+        for d in fx_draws.layers.iter().filter(|d| d.index == index) {
             tex_quad(d);
         }
         // размытый элемент уже отрисован на CPU со всеми эффектами
-        if let Some(d) = fx_draws.blurred.iter().find(|d| d.index == index) {
+        if let Some(d) = fx_draws.filtered.iter().find(|d| d.index == index) {
             tex_quad(d);
             continue;
         }
@@ -839,5 +846,9 @@ fn draw_items(
                 }
             }
         }
+    }
+    // контуры поверх всего поддерева, если оно последнее в списке
+    for d in fx_draws.layers.iter().filter(|d| d.index == items.len()) {
+        tex_quad(d);
     }
 }

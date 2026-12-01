@@ -8,8 +8,8 @@ use glam::{Affine2, Vec2};
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
-use crate::effects::DropShadow;
-use crate::rig::{DrawItem, PartId, Rig};
+use crate::effects::{DropShadow, Outline, OutlinePos};
+use crate::rig::{DrawItem, LayerFx, PartId, Rig};
 
 /// Загруженные изображения по ключу `Part::sprite`.
 pub type SpriteLib = HashMap<String, RgbaImage>;
@@ -47,18 +47,21 @@ pub fn state_bounds(rig: &Rig, si: Option<usize>, frames: u32, sprites: &SpriteL
         for item in &items {
             let Some(img) = sprites.get(item.sprite) else { continue };
             let corners = quad_corners(item.world, sprite_size(img));
-            // размытие расплывается за края спрайта
-            let spread = Vec2::splat(item.blur * 1.5);
+            // размытие и пикселизация расплываются за края спрайта
+            let spread = Vec2::splat(item.blur * 1.5 + item.pixelate);
             for c in corners {
                 min = min.min(c - spread);
                 max = max.max(c + spread);
             }
-            // тени выходят за силуэт: сдвиг плюс размытие
-            for owner in &item.shadows {
-                let (off, spread) = (owner.shadow.offset(), Vec2::splat(owner.shadow.spread()));
+            // тени и контуры выходят за силуэт
+            for owner in &item.layers {
+                let (off, spread) = match owner.fx {
+                    LayerFx::Shadow(sh) => (sh.offset(), sh.spread()),
+                    LayerFx::Outline(o) => (Vec2::ZERO, o.spread()),
+                };
                 for c in corners {
-                    min = min.min(c + off - spread);
-                    max = max.max(c + off + spread);
+                    min = min.min(c + off - Vec2::splat(spread));
+                    max = max.max(c + off + Vec2::splat(spread));
                 }
             }
         }
@@ -167,28 +170,35 @@ fn accumulate_alpha<'a, 'b: 'a>(buf: &mut [f32], w: u32, h: u32, items: impl Ite
     }
 }
 
-/// Тень одной части: какие элементы списка образуют силуэт и перед каким её рисовать.
+/// Эффект части по силуэту поддерева (тень или контур): из каких элементов силуэт и где его рисовать.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ShadowLayer {
+pub struct EffectLayer {
     pub owner: PartId,
-    pub shadow: DropShadow,
+    pub fx: LayerFx,
     /// Индексы элементов списка отрисовки.
     pub members: Vec<usize>,
-    /// Тень рисуется перед элементом с этим индексом (первым из `members`).
-    pub before: usize,
+    /// Рисуется перед элементом с этим индексом; `items.len()` — после всех.
+    /// Тень и внешний контур — под первым элементом поддерева, остальные контуры — над последним.
+    pub at: usize,
 }
 
-/// Тени списка отрисовки в порядке рисования (внешние раньше вложенных).
-pub fn shadow_layers(items: &[DrawItem<'_>]) -> Vec<ShadowLayer> {
-    let mut layers: Vec<ShadowLayer> = Vec::new();
+/// Тени и контуры списка отрисовки в порядке рисования.
+pub fn effect_layers(items: &[DrawItem<'_>]) -> Vec<EffectLayer> {
+    let mut layers: Vec<EffectLayer> = Vec::new();
     for (i, item) in items.iter().enumerate() {
-        for o in &item.shadows {
-            match layers.iter_mut().find(|l| l.owner == o.part) {
+        for o in &item.layers {
+            match layers.iter_mut().find(|l| l.owner == o.part && std::mem::discriminant(&l.fx) == std::mem::discriminant(&o.fx)) {
                 Some(l) => l.members.push(i),
-                None => layers.push(ShadowLayer { owner: o.part, shadow: o.shadow, members: vec![i], before: i }),
+                None => layers.push(EffectLayer { owner: o.part, fx: o.fx, members: vec![i], at: i }),
             }
         }
     }
+    for l in &mut layers {
+        if matches!(l.fx, LayerFx::Outline(o) if o.on_top()) {
+            l.at = l.members.last().map_or(l.at, |m| m + 1);
+        }
+    }
+    layers.sort_by_key(|l| l.at);
     layers
 }
 
@@ -202,10 +212,8 @@ pub struct Layer<T> {
     pub px: Vec<T>,
 }
 
-/// Маска тени: альфа без учёта `opacity`.
-pub type ShadowImage = Layer<f32>;
-/// Размытый элемент: премультиплицированные пиксели.
-pub type BlurredItem = Layer<[f32; 4]>;
+/// Готовая картинка эффекта: премультиплицированные пиксели.
+pub type EffectImage = Layer<[f32; 4]>;
 
 /// Самый большой буфер эффекта (в пикселях), который ещё считаем.
 const MAX_LAYER_PIXELS: u64 = 64_000_000;
@@ -292,13 +300,41 @@ fn sprite_size(img: &RgbaImage) -> Vec2 {
     Vec2::new(img.width() as f32, img.height() as f32)
 }
 
-/// Рисует силуэт тени. `clip` — размер кадра: всё, что дальше от него, чем размытие, не считается.
-pub fn render_shadow(items: &[DrawItem<'_>], layer: &ShadowLayer, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<ShadowImage> {
-    let sh = &layer.shadow;
+/// Заливка маски цветом: премультиплицированные пиксели.
+fn colorize(alpha: Vec<f32>, color: [u8; 3], opacity: f32) -> Vec<[f32; 4]> {
+    let c = color.map(|v| v as f32 / 255.0);
+    alpha
+        .into_iter()
+        .map(|a| {
+            let a = (a * opacity).clamp(0.0, 1.0);
+            [c[0] * a, c[1] * a, c[2] * a, a]
+        })
+        .collect()
+}
+
+/// Картинка тени или контура. `clip` — размер кадра: всё, что дальше от него, чем эффект, не считается.
+pub fn render_layer(items: &[DrawItem<'_>], layer: &EffectLayer, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<EffectImage> {
+    match layer.fx {
+        LayerFx::Shadow(sh) => render_shadow(items, layer, &sh, sprites, view, clip),
+        LayerFx::Outline(o) => render_outline(items, layer, &o, sprites, view, clip),
+    }
+}
+
+fn member_corners<'a>(items: &'a [DrawItem<'_>], layer: &'a EffectLayer, sprites: &'a SpriteLib, m: Affine2) -> impl Iterator<Item = Vec2> + 'a {
+    layer.members.iter().filter_map(move |&i| Some(quad_corners(m * items[i].world, sprite_size(sprites.get(items[i].sprite)?)))).flatten()
+}
+
+fn render_shadow(
+    items: &[DrawItem<'_>],
+    layer: &EffectLayer,
+    sh: &DropShadow,
+    sprites: &SpriteLib,
+    view: Affine2,
+    clip: Option<(u32, u32)>,
+) -> Option<EffectImage> {
     let view_s = Affine2::from_translation(view.matrix2 * sh.offset()) * view;
     let (r, margin) = blur_params(sh.blur, view_scale(view));
-    let corners = layer.members.iter().filter_map(|&i| Some(quad_corners(view_s * items[i].world, sprite_size(sprites.get(items[i].sprite)?)))).flatten();
-    let (lo, w, h) = layer_region(corners, margin, clip)?;
+    let (lo, w, h) = layer_region(member_corners(items, layer, sprites, view_s), margin, clip)?;
 
     let len = w as usize * h as usize;
     let mut alpha = vec![0.0f32; len];
@@ -307,20 +343,132 @@ pub fn render_shadow(items: &[DrawItem<'_>], layer: &ShadowLayer, sprites: &Spri
     if sh.clip {
         // только поверх нарисованного ниже: умножаем на покрытие предыдущих элементов (без сдвига)
         let mut below = vec![0.0f32; len];
-        accumulate_alpha(&mut below, w, h, items[..layer.before].iter(), sprites, Affine2::from_translation(-lo) * view);
+        accumulate_alpha(&mut below, w, h, items[..layer.at].iter(), sprites, Affine2::from_translation(-lo) * view);
         for (a, b) in alpha.iter_mut().zip(&below) {
             *a *= b;
         }
     }
-    Some(Layer { x: lo.x as i32, y: lo.y as i32, w, h, px: alpha })
+    Some(Layer { x: lo.x as i32, y: lo.y as i32, w, h, px: colorize(alpha, sh.color, sh.opacity.clamp(0.0, 1.0)) })
 }
 
-/// Рисует элемент отдельно и размывает. `clip` — размер кадра (дальше размытия от него не считаем).
-pub fn render_blurred(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>) -> Option<BlurredItem> {
+/// Точное евклидово расстояние до ближайшей отмеченной точки (Felzenszwalb–Huttenlocher), в пикселях.
+fn distance_to(mask: impl Fn(usize) -> bool, w: usize, h: usize) -> Vec<f32> {
+    const INF: f32 = 1e20;
+    let mut d: Vec<f32> = (0..w * h).map(|i| if mask(i) { 0.0 } else { INF }).collect();
+    let n = w.max(h);
+    let (mut f, mut out, mut v, mut z) = (vec![0.0f32; n], vec![0.0f32; n], vec![0usize; n], vec![0.0f32; n + 1]);
+    // одномерное преобразование квадратов расстояний: нижняя огибающая парабол
+    let mut pass = |f: &[f32], out: &mut [f32], len: usize| {
+        let mut k = 0;
+        v[0] = 0;
+        z[0] = -INF;
+        z[1] = INF;
+        for q in 1..len {
+            loop {
+                let p = v[k];
+                let s = ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q as f32 - p as f32));
+                if s <= z[k] && k > 0 {
+                    k -= 1;
+                } else {
+                    k += 1;
+                    v[k] = q;
+                    z[k] = s;
+                    z[k + 1] = INF;
+                    break;
+                }
+            }
+        }
+        k = 0;
+        for (q, o) in out[..len].iter_mut().enumerate() {
+            while z[k + 1] < q as f32 {
+                k += 1;
+            }
+            let p = v[k];
+            *o = (q as f32 - p as f32).powi(2) + f[p];
+        }
+    };
+    for y in 0..h {
+        f[..w].copy_from_slice(&d[y * w..(y + 1) * w]);
+        pass(&f, &mut out, w);
+        d[y * w..(y + 1) * w].copy_from_slice(&out[..w]);
+    }
+    for x in 0..w {
+        for y in 0..h {
+            f[y] = d[y * w + x];
+        }
+        pass(&f, &mut out, h);
+        for y in 0..h {
+            d[y * w + x] = out[y];
+        }
+    }
+    d.into_iter().map(f32::sqrt).collect()
+}
+
+fn render_outline(
+    items: &[DrawItem<'_>],
+    layer: &EffectLayer,
+    o: &Outline,
+    sprites: &SpriteLib,
+    view: Affine2,
+    clip: Option<(u32, u32)>,
+) -> Option<EffectImage> {
+    let width = o.width.max(0.0) * view_scale(view);
+    if width <= 0.0 {
+        return None;
+    }
+    let margin = width + 3.0;
+    let (lo, w, h) = layer_region(member_corners(items, layer, sprites, view), margin, clip)?;
+    let (wu, hu) = (w as usize, h as usize);
+    let mut cover = vec![0.0f32; wu * hu];
+    accumulate_alpha(&mut cover, w, h, layer.members.iter().map(|&i| &items[i]), sprites, Affine2::from_translation(-lo) * view);
+
+    // знаковое расстояние до края силуэта: снаружи плюс, внутри минус, край — 0
+    let to_inside = distance_to(|i| cover[i] >= 0.5, wu, hu);
+    let to_outside = distance_to(|i| cover[i] < 0.5, wu, hu);
+    let alpha = (0..wu * hu)
+        .map(|i| {
+            let s = if cover[i] >= 0.5 { 0.5 - to_outside[i] } else { to_inside[i] - 0.5 };
+            // полоса [lo, hi] со сглаживанием в полпикселя
+            let band = |lo: f32, hi: f32| ((s - lo).min(hi - s) + 0.5).clamp(0.0, 1.0);
+            match o.position {
+                // внутренний край уходит под силуэт, чтобы не было щели
+                OutlinePos::Outside => band(-1.0, width),
+                OutlinePos::Center => band(-width * 0.5, width * 0.5),
+                // наружный край — по покрытию силуэта, он же сглаживает
+                OutlinePos::Inside => band(-width, 1.0) * cover[i],
+            }
+        })
+        .collect();
+    Some(Layer { x: lo.x as i32, y: lo.y as i32, w, h, px: colorize(alpha, o.color, 1.0) })
+}
+
+/// Нужно ли рисовать элемент через отдельный буфер (размытие, пикселизация).
+pub fn needs_filter(item: &DrawItem<'_>) -> bool {
+    item.blur > MIN_BLUR || item.pixelate > 1.0
+}
+
+/// Рисует элемент отдельно, размывает и пикселизует. `grid` — мировая точка, от которой идёт сетка
+/// пикселизации (левый верхний угол холста). `clip` — размер кадра (дальше эффекта не считаем).
+pub fn render_filtered(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, clip: Option<(u32, u32)>, grid: Vec2) -> Option<EffectImage> {
     let img = sprites.get(item.sprite)?;
-    let (r, margin) = blur_params(item.blur, view_scale(view));
-    let (lo, w, h) = layer_region(quad_corners(view * item.world, sprite_size(img)), margin, clip)?;
-    let mut px = vec![[0.0f32; 4]; w as usize * h as usize];
+    let scale = view_scale(view);
+    let (r, margin) = blur_params(item.blur, scale);
+    let block = if item.pixelate > 1.0 { item.pixelate * scale } else { 0.0 };
+    let (mut lo, mut w, mut h) = layer_region(quad_corners(view * item.world, sprite_size(img)), margin + block, clip)?;
+    let anchor = view.transform_point2(grid);
+    if block > 0.0 {
+        // область по границам блоков, чтобы крайние блоки были целыми
+        let a = ((lo - anchor) / block).floor() * block + anchor;
+        let b = ((lo + Vec2::new(w as f32, h as f32) - anchor) / block).ceil() * block + anchor;
+        lo = a.floor();
+        let size = (b.ceil() - lo).max(Vec2::ONE);
+        (w, h) = (size.x as u32, size.y as u32);
+        if w as u64 * h as u64 > MAX_LAYER_PIXELS {
+            return None;
+        }
+    }
+    let (wu, hu) = (w as usize, h as usize);
+    let mut px = vec![[0.0f32; 4]; wu * hu];
     draw_item(&mut px, w, h, item, img, Affine2::from_translation(-lo) * view);
     if r > 0 {
         let mut ch = vec![0.0f32; px.len()];
@@ -328,22 +476,53 @@ pub fn render_blurred(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, c
             for (dst, p) in ch.iter_mut().zip(&px) {
                 *dst = p[c];
             }
-            blur(&mut ch, w as usize, h as usize, r);
+            blur(&mut ch, wu, hu, r);
             for (p, v) in px.iter_mut().zip(&ch) {
                 p[c] = *v;
             }
         }
     }
+    if block > 0.0 {
+        pixelate(&mut px, wu, hu, lo - anchor, block);
+    }
     Some(Layer { x: lo.x as i32, y: lo.y as i32, w, h, px })
 }
 
-/// Накладывает картинку эффекта поверх буфера `w×h`; `pixel` переводит её значение в премультиплицированный цвет.
-fn composite<T: Copy>(acc: &mut [[f32; 4]], w: u32, h: u32, layer: &Layer<T>, pixel: impl Fn(T) -> [f32; 4]) {
+/// Каждый блок сетки заливается средним цветом своих пикселей. `offset` — положение пикселя (0,0)
+/// буфера относительно начала сетки.
+fn pixelate(px: &mut [[f32; 4]], w: usize, h: usize, offset: Vec2, block: f32) {
+    let cell = |i: usize, o: f32| ((i as f32 + 0.5 + o) / block).floor() as i64;
+    let (cx0, cy0) = (cell(0, offset.x), cell(0, offset.y));
+    let (nx, ny) = ((cell(w - 1, offset.x) - cx0 + 1) as usize, (cell(h - 1, offset.y) - cy0 + 1) as usize);
+    let col: Vec<usize> = (0..w).map(|x| (cell(x, offset.x) - cx0) as usize).collect();
+    let row: Vec<usize> = (0..h).map(|y| (cell(y, offset.y) - cy0) as usize).collect();
+    let mut sum = vec![[0.0f32; 4]; nx * ny];
+    let mut count = vec![0u32; nx * ny];
+    for y in 0..h {
+        for x in 0..w {
+            let k = row[y] * nx + col[x];
+            let p = px[y * w + x];
+            for c in 0..4 {
+                sum[k][c] += p[c];
+            }
+            count[k] += 1;
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let k = row[y] * nx + col[x];
+            px[y * w + x] = sum[k].map(|v| v / count[k] as f32);
+        }
+    }
+}
+
+/// Накладывает картинку эффекта поверх буфера `w×h`.
+fn composite(acc: &mut [[f32; 4]], w: u32, h: u32, layer: &EffectImage) {
     let xs = layer.x.max(0)..(layer.x + layer.w as i32).min(w as i32);
     let ys = layer.y.max(0)..(layer.y + layer.h as i32).min(h as i32);
     for y in ys {
         for x in xs.clone() {
-            let s = pixel(layer.px[((y - layer.y) as u32 * layer.w + (x - layer.x) as u32) as usize]);
+            let s = layer.px[((y - layer.y) as u32 * layer.w + (x - layer.x) as u32) as usize];
             if s[3] > 0.0 {
                 over(&mut acc[(y as u32 * w + x as u32) as usize], s);
             }
@@ -354,30 +533,30 @@ fn composite<T: Copy>(acc: &mut [[f32; 4]], w: u32, h: u32, layer: &Layer<T>, pi
 /// Порог, ниже которого размытие не делаем.
 pub const MIN_BLUR: f32 = 0.05;
 
-/// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра.
-pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, w: u32, h: u32) -> RgbaImage {
+/// Рендер одного списка отрисовки в буфер `w×h`; `view` переводит мир в пиксели кадра,
+/// `grid` — начало сетки пикселизации в мире (левый верхний угол холста).
+pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, w: u32, h: u32, grid: Vec2) -> RgbaImage {
     let mut acc = vec![[0.0f32; 4]; w as usize * h as usize];
-    let layers = shadow_layers(items);
-    for (index, item) in items.iter().enumerate() {
-        for layer in layers.iter().filter(|l| l.before == index) {
-            if let Some(img) = render_shadow(items, layer, sprites, view, Some((w, h))) {
-                let c = layer.shadow.color.map(|v| v as f32 / 255.0);
-                let op = layer.shadow.opacity.clamp(0.0, 1.0);
-                composite(&mut acc, w, h, &img, |a| {
-                    let a = a * op;
-                    [c[0] * a, c[1] * a, c[2] * a, a]
-                });
+    let layers = effect_layers(items);
+    let draw_layers = |acc: &mut Vec<[f32; 4]>, at: usize| {
+        for layer in layers.iter().filter(|l| l.at == at) {
+            if let Some(img) = render_layer(items, layer, sprites, view, Some((w, h))) {
+                composite(acc, w, h, &img);
             }
         }
-        if item.blur > MIN_BLUR {
-            if let Some(b) = render_blurred(item, sprites, view, Some((w, h))) {
-                composite(&mut acc, w, h, &b, |p| p);
+    };
+    for (index, item) in items.iter().enumerate() {
+        draw_layers(&mut acc, index);
+        if needs_filter(item) {
+            if let Some(b) = render_filtered(item, sprites, view, Some((w, h)), grid) {
+                composite(&mut acc, w, h, &b);
             }
             continue;
         }
         let Some(img) = sprites.get(item.sprite) else { continue };
         draw_item(&mut acc, w, h, item, img, view);
     }
+    draw_layers(&mut acc, items.len());
     RgbaImage::from_fn(w, h, |x, y| {
         let [r, g, b, a] = acc[y as usize * w as usize + x as usize];
         if a <= 0.0 {
@@ -410,11 +589,13 @@ pub enum ExportLayout {
 pub struct ExportOptions {
     pub area: ExportArea,
     pub layout: ExportLayout,
+    /// Начало сетки пикселизации в мире (левый верхний угол холста).
+    pub grid: Vec2,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { area: ExportArea::Trim { padding: 2 }, layout: ExportLayout::SpriteSheet }
+        Self { area: ExportArea::Trim { padding: 2 }, layout: ExportLayout::SpriteSheet, grid: Vec2::ZERO }
     }
 }
 
@@ -454,7 +635,7 @@ pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir
     let mut frame_files = Vec::new();
     for f in 0..frames {
         let items = rig.evaluate(Some(state), f as f32);
-        let img = render_items(&items, sprites, view, fw, fh);
+        let img = render_items(&items, sprites, view, fw, fh, opts.grid);
         if sheet_mode {
             image::imageops::overlay(&mut sheet, &img, ((f % columns) * fw) as i64, ((f / columns) * fh) as i64);
         } else {
@@ -499,6 +680,7 @@ pub fn sanitize(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::{Outline, OutlinePos};
     use crate::rig::State;
 
     #[test]
@@ -515,7 +697,7 @@ mod tests {
         lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
         let dir = std::env::temp_dir().join("ukey_export_test");
         let meta = export_state(&rig, 0, 12, &lib, &dir, &ExportOptions::default()).unwrap();
-        let canvas = ExportOptions { area: ExportArea::Rect { min: Vec2::new(-8.0, -8.0), width: 32, height: 16 }, layout: ExportLayout::SpriteSheet };
+        let canvas = ExportOptions { area: ExportArea::Rect { min: Vec2::new(-8.0, -8.0), width: 32, height: 16 }, ..ExportOptions::default() };
         let frames_opts = ExportOptions { layout: ExportLayout::Frames, ..ExportOptions::default() };
         let m3 = export_state(&rig, 0, 12, &lib, &dir.join("frames"), &frames_opts).unwrap();
         assert_eq!(m3.frames.len(), 4);
@@ -543,8 +725,8 @@ mod tests {
         lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
 
         let items = rig.evaluate(None, 0.0);
-        assert_eq!(shadow_layers(&items).len(), 1);
-        let img = render_items(&items, &lib, Affine2::IDENTITY, 12, 4);
+        assert_eq!(effect_layers(&items).len(), 1);
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 12, 4, Vec2::ZERO);
         // сам спрайт поверх тени, справа — синяя тень, ещё дальше пусто
         assert_eq!(img.get_pixel(2, 1).0, [255, 0, 0, 255]);
         assert_eq!(img.get_pixel(6, 1).0, [0, 0, 255, 255]);
@@ -553,9 +735,9 @@ mod tests {
         // размытие расплывается за край, а площадь сохраняется
         rig.parts[group].effect.shadow.blur = 4.0;
         let items = rig.evaluate(None, 0.0);
-        let layer = &shadow_layers(&items)[0];
-        let sh = render_shadow(&items, layer, &lib, Affine2::IDENTITY, None).unwrap();
-        let total: f32 = sh.px.iter().sum();
+        let layer = &effect_layers(&items)[0];
+        let sh = render_layer(&items, layer, &lib, Affine2::IDENTITY, None).unwrap();
+        let total: f32 = sh.px.iter().map(|p| p[3]).sum();
         assert!((total - 16.0).abs() < 0.1, "{total}");
         assert!(sh.x < 4 - 2);
 
@@ -581,18 +763,18 @@ mod tests {
         // без дочерних: силуэт только из самого тела
         rig.parts[body].effect.shadow = DropShadow { children: false, ..shadow };
         let items = rig.evaluate(None, 0.0);
-        assert_eq!(shadow_layers(&items)[0].members.len(), 1);
+        assert_eq!(effect_layers(&items)[0].members.len(), 1);
         rig.parts[body].effect.shadow.on = false;
 
         // тень руки поверх тела видна, за его краем — нет
         rig.parts[arm].effect.shadow = DropShadow { clip: true, ..shadow };
-        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4);
+        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4, Vec2::ZERO);
         assert_eq!(img.get_pixel(5, 1).0, [0, 0, 0, 255]);
         rig.parts[arm].base.pos.x = 4.0;
-        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4);
+        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4, Vec2::ZERO);
         assert_eq!(img.get_pixel(9, 1)[3], 0);
         rig.parts[arm].effect.shadow.clip = false;
-        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4);
+        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 16, 4, Vec2::ZERO);
         assert_eq!(img.get_pixel(9, 1)[3], 255);
     }
 
@@ -610,7 +792,7 @@ mod tests {
         rig.parts[group].effect.blur_on = true;
         let items = rig.evaluate(None, 0.0);
         assert!((items[0].blur - 4.0).abs() < 1e-6);
-        let img = render_items(&items, &lib, Affine2::IDENTITY, 20, 20);
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 20, 20, Vec2::ZERO);
         let total: f32 = img.pixels().map(|p| p[3] as f32 / 255.0).sum();
         assert!((total - 16.0).abs() < 0.3, "{total}");
         assert!(img.get_pixel(6, 9)[3] > 0 && img.get_pixel(9, 9)[3] < 255);
@@ -631,5 +813,83 @@ mod tests {
         assert!((rig.effect_of(id, Some(st), 4.0).blur - 3.0).abs() < 1e-5);
         let old: crate::effects::FxOffset = serde_json::from_str(r#"{"alpha":0.5,"brightness":0.0,"tint_amount":0.0}"#).unwrap();
         assert_eq!(old.blur, 0.0);
+    }
+
+    #[test]
+    fn pixelate_blocks_follow_canvas_grid() {
+        let mut rig = Rig::default();
+        let id = rig.add_part("ramp", Some("ramp".into()), Vec2::ZERO, None);
+        rig.parts[id].base.pos = Vec2::ZERO;
+        // горизонтальный градиент 8×4: каждый столбец своей яркости
+        let ramp = RgbaImage::from_fn(8, 4, |x, _| Rgba([(x * 32) as u8, 0, 0, 255]));
+        let mut lib = SpriteLib::new();
+        lib.insert("ramp".into(), ramp);
+        rig.parts[id].effect.pixelate_on = true;
+        rig.parts[id].effect.pixelate = 4.0;
+        let items = rig.evaluate(None, 0.0);
+        assert!((items[0].pixelate - 4.0).abs() < 1e-6);
+
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 8, 4, Vec2::ZERO);
+        // внутри блока цвет одинаковый — среднее четырёх столбцов
+        assert_eq!(img.get_pixel(0, 0), img.get_pixel(3, 3));
+        assert_eq!(img.get_pixel(0, 0)[0], 48);
+        assert_eq!(img.get_pixel(4, 0)[0], 176);
+        // сетка сдвигается вместе с холстом, а не со спрайтом
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 8, 4, Vec2::new(2.0, 0.0));
+        assert_eq!(img.get_pixel(1, 0)[0], img.get_pixel(0, 0)[0]);
+        assert_ne!(img.get_pixel(1, 0)[0], img.get_pixel(2, 0)[0]);
+        assert_eq!(img.get_pixel(2, 0), img.get_pixel(5, 0));
+
+        // выключенная пикселизация не действует, а ключ состояния её включает
+        rig.parts[id].effect.pixelate_on = false;
+        assert_eq!(rig.evaluate(None, 0.0)[0].pixelate, 0.0);
+        rig.states.push(State::new("s", 4));
+        let mut e = rig.parts[id].effect;
+        e.pixelate = 6.0;
+        rig.set_effect(id, Some(0), 0, e);
+        assert!((rig.evaluate(rig.states.first(), 0.0)[0].pixelate - 6.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn outline_positions() {
+        let mut rig = Rig::default();
+        let group = rig.add_part("group", None, Vec2::ZERO, None);
+        let id = rig.add_part("box", Some("box".into()), Vec2::ZERO, Some(group));
+        rig.parts[id].base.pos = Vec2::new(10.0, 10.0);
+        let mut lib = SpriteLib::new();
+        lib.insert("box".into(), RgbaImage::from_pixel(10, 10, Rgba([255, 255, 255, 255])));
+        let line = |pos| Outline { on: true, color: [0, 0, 255], width: 3.0, position: pos, children: true };
+        let px = |img: &RgbaImage, x| img.get_pixel(x, 15).0;
+
+        // снаружи: кольцо 3 px вокруг, сам квадрат не тронут
+        rig.parts[group].effect.outline = line(OutlinePos::Outside);
+        let items = rig.evaluate(None, 0.0);
+        assert_eq!(effect_layers(&items)[0].at, 0);
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 30, 30, Vec2::ZERO);
+        assert_eq!(px(&img, 8), [0, 0, 255, 255]);
+        assert_eq!(px(&img, 12), [255, 255, 255, 255]);
+        assert_eq!(px(&img, 5)[3], 0);
+
+        // внутри: поверх квадрата у края, снаружи пусто
+        rig.parts[group].effect.outline = line(OutlinePos::Inside);
+        let items = rig.evaluate(None, 0.0);
+        assert_eq!(effect_layers(&items)[0].at, items.len());
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 30, 30, Vec2::ZERO);
+        assert_eq!(px(&img, 11), [0, 0, 255, 255]);
+        assert_eq!(px(&img, 15), [255, 255, 255, 255]);
+        assert_eq!(px(&img, 8)[3], 0);
+
+        // по центру: и снаружи, и внутри
+        rig.parts[group].effect.outline = line(OutlinePos::Center);
+        let img = render_items(&rig.evaluate(None, 0.0), &lib, Affine2::IDENTITY, 30, 30, Vec2::ZERO);
+        assert_eq!(px(&img, 9), [0, 0, 255, 255]);
+        assert_eq!(px(&img, 10), [0, 0, 255, 255]);
+        assert_eq!(px(&img, 15), [255, 255, 255, 255]);
+
+        // экспорт по содержимому захватывает внешний контур
+        rig.parts[group].effect.outline = line(OutlinePos::Outside);
+        rig.states.push(State::new("s", 1));
+        let (min, max) = state_bounds(&rig, Some(0), 1, &lib).unwrap();
+        assert!(min.x <= 7.0 && max.x >= 23.0, "{min} {max}");
     }
 }

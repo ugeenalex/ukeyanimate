@@ -92,7 +92,8 @@ fn main() -> anyhow::Result<()> {
     p.save(&project_path, None)?;
     let out = dir.join("export");
     let c = p.canvas;
-    let opts = ExportOptions { area: ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height }, layout: Default::default() };
+    let opts =
+        ExportOptions { area: ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height }, layout: Default::default(), grid: c.world_min() };
     for si in 0..p.rig.states.len() {
         let meta = export_state(&p.rig, si, p.fps, &lib, &out, &opts)?;
         println!("{}: {} кадров {}x{} → {}", meta.state, meta.frame_count, meta.frame_width, meta.frame_height, meta.image);
