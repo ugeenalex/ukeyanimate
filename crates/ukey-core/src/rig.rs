@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use slotmap::{new_key_type, SecondaryMap, SlotMap};
 
 use crate::anim::PartTracks;
+use crate::bend::{BendAngles, Deform};
 use crate::effects::{ColorXform, DropShadow, Effect, FxOffset, Mask, Outline};
 use crate::transform::{Offset, Transform};
 
@@ -35,6 +36,16 @@ pub struct Part {
     /// Цветовой эффект части; действует и на потомков.
     #[serde(default)]
     pub effect: Effect,
+    /// Точки изгиба в пикселях изображения (основание первым). Меньше двух — изгиба нет.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bend: Vec<Vec2>,
+}
+
+impl Part {
+    /// Можно ли сгибать часть: есть картинка и хотя бы две точки.
+    pub fn bendable(&self) -> bool {
+        self.sprite.is_some() && self.bend.len() >= 2
+    }
 }
 
 /// Палитра цветов слоёв по умолчанию.
@@ -111,6 +122,8 @@ pub struct DrawItem<'a> {
     pub blur: f32,
     /// Итоговый размер пикселя пикселизации (крупнейший из своего и родителей), 0 — нет.
     pub pixelate: f32,
+    /// Изгиб картинки по точкам; `None` — картинка рисуется как есть.
+    pub deform: Option<Deform>,
 }
 
 /// Эффект по силуэту поддерева.
@@ -163,6 +176,7 @@ impl Rig {
             locked: false,
             collapsed: false,
             effect: Effect::default(),
+            bend: Vec::new(),
         });
         self.siblings_mut(parent).push(id);
         id
@@ -316,6 +330,11 @@ impl Rig {
         }
     }
 
+    /// Углы изгиба части на кадре (в эталоне изгиба нет).
+    pub fn bend_of(&self, id: PartId, state: Option<&State>, frame: f32) -> BendAngles {
+        state.and_then(|s| s.tracks.get(id)).map(|t| t.bend.sample(frame)).unwrap_or_default()
+    }
+
     pub fn world(&self, id: PartId, state: Option<&State>, frame: f32) -> Affine2 {
         let part = &self.parts[id];
         let local = self.local(id, state, frame).to_affine(part.pivot);
@@ -389,7 +408,9 @@ impl Rig {
                 let order = out.len();
                 let mut item_layers = layers.clone();
                 item_layers.extend(own_layers.iter().map(|(o, _)| *o));
-                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, layers: item_layers, blur, pixelate };
+                let angles = self.bend_of(id, state, frame);
+                let deform = (part.bendable() && !angles.is_zero()).then(|| Deform { points: part.bend.clone(), angles });
+                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, layers: item_layers, blur, pixelate, deform };
                 out.push((self.z_of(id, state), order, item));
             }
             // детям маска передаётся, если это группа или так задано
@@ -445,8 +466,26 @@ impl Rig {
                 let tracks = state.tracks_mut(id);
                 let easing = tracks.easing_at(frame).unwrap_or_default();
                 tracks.set_key(frame, off, easing);
+                // ключ части один на все каналы: изгиб фиксируется вместе с позой
+                if self.parts[id].bendable() && tracks.bend.get(frame).is_none() {
+                    let bend = tracks.bend.sample(frame as f32);
+                    tracks.bend.set(frame, bend, easing);
+                }
             }
         }
+    }
+
+    /// Изгиб части в состоянии: ключ на кадре (вместе с текущей позой, если её ключа там нет).
+    pub fn set_bend(&mut self, id: PartId, si: usize, frame: u32, angles: BendAngles) {
+        let off = self.states[si].tracks.get(id).map(|t| t.sample(frame as f32)).unwrap_or_default();
+        let state = &mut self.states[si];
+        state.length = state.length.max(frame + 1);
+        let tracks = state.tracks_mut(id);
+        let easing = tracks.easing_at(frame).unwrap_or_default();
+        if !tracks.has_key(frame) {
+            tracks.set_key(frame, off, easing);
+        }
+        tracks.bend.set(frame, angles, easing);
     }
 
     pub fn add_key(&mut self, id: PartId, si: usize, frame: u32) {

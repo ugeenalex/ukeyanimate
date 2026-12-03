@@ -43,6 +43,8 @@ pub struct Document {
     pub fx_tab: FxTab,
     /// Панель эффектов сейчас на экране (эталон).
     pub fx_panel_visible: bool,
+    /// Расстановка точек изгиба во вьюпорте (эталон, одна выбранная часть с картинкой).
+    pub bend_edit: bool,
     /// Основная (активная) часть: её показывает инспектор и рамка трансформации.
     pub selected: Option<PartId>,
     /// Все выделенные части, включая основную. Менять через `select_*`.
@@ -73,6 +75,7 @@ impl Default for Document {
             edits: 0,
             fx_tab: FxTab::default(),
             fx_panel_visible: false,
+            bend_edit: false,
             selected: None,
             selection: Vec::new(),
             anchor: None,
@@ -504,6 +507,20 @@ impl Document {
         let (state, frame) = (self.state, self.frame);
         self.project.rig.set_effect(id, state, frame, e);
         self.touch();
+    }
+
+    /// Изгиб части на текущем кадре состояния (в эталоне изгиба нет).
+    pub fn write_bend(&mut self, id: PartId, angles: ukey_core::BendAngles) {
+        if let Some(si) = self.state {
+            self.project.rig.set_bend(id, si, self.frame, angles);
+            self.touch();
+        }
+    }
+
+    /// Часть, у которой сейчас расставляются точки изгиба.
+    pub fn bend_editing(&self) -> Option<PartId> {
+        let id = self.selected.filter(|_| self.bend_edit && self.state.is_none() && self.selection.len() == 1)?;
+        self.project.rig.parts.get(id).filter(|p| p.sprite.is_some() && !p.locked).map(|_| id)
     }
 
     /// Смена точки вращения без визуального сдвига части.

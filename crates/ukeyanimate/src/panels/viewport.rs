@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use egui::{Color32, CursorIcon, Pos2, Rect, Sense, Shape, Stroke};
 use glam::{Affine2, Vec2};
 use ukey_core::export::{effect_layers, needs_filter, render_filtered, render_layer, EffectImage};
-use ukey_core::{DrawItem, LayerFx, PartId, Transform};
+use ukey_core::{BendAngles, Deform, DrawItem, GridMesh, LayerFx, PartId, Transform, MAX_BEND_POINTS};
 
 use super::guides::{self, GuideDrag, SnapTargets, ViewSettings};
 use crate::document::Document;
@@ -60,6 +60,15 @@ struct Gesture {
     snap_points: Vec<Vec2>,
 }
 
+/// Жест с точкой изгиба: в эталоне точка двигается, в состоянии — сгибает картинку.
+struct BendDrag {
+    part: PartId,
+    index: usize,
+    /// Углы и направление на курсор от предыдущей точки на старте жеста (состояние).
+    start: BendAngles,
+    start_dir: f32,
+}
+
 pub struct Viewport {
     /// Сдвиг мирового (0,0) от центра области, в экранных точках.
     pan: Vec2,
@@ -68,6 +77,8 @@ pub struct Viewport {
     guide_drag: Option<GuideDrag>,
     /// Перетаскиваемый маркер градиента: часть и «начало» (`true`) или «конец».
     grad_drag: Option<(PartId, bool)>,
+    /// Перетаскиваемая точка изгиба.
+    bend_drag: Option<BendDrag>,
     pub settings: ViewSettings,
     /// CPU-текстуры эффектов (тени, размытие) по части; пересчитываются, только когда меняется вход.
     fx_cache: HashMap<FxKey, FxTex>,
@@ -81,6 +92,7 @@ impl Default for Viewport {
             gesture: None,
             guide_drag: None,
             grad_drag: None,
+            bend_drag: None,
             settings: ViewSettings::default(),
             fx_cache: HashMap::new(),
         }
@@ -128,6 +140,10 @@ fn hash_item(it: &DrawItem<'_>, h: &mut impl Hasher) {
     (it.color.mul.map(f32::to_bits), it.color.add.map(f32::to_bits), it.color.alpha.to_bits(), it.blur.to_bits()).hash(h);
     for m in &it.masks {
         (m.world_to_local.to_cols_array().map(f32::to_bits), m.from.to_array().map(f32::to_bits), m.to.to_array().map(f32::to_bits)).hash(h);
+    }
+    if let Some(d) = &it.deform {
+        d.points.iter().for_each(|p| p.to_array().map(f32::to_bits).hash(h));
+        d.angles.0.map(f32::to_bits).hash(h);
     }
 }
 
@@ -372,7 +388,7 @@ impl Viewport {
             guides::draw_guides(&painter, rect, &doc.project.guides, view, self.guide_drag);
         }
 
-        let grad_busy = self.gradient_handles(ui, &painter, &resp, doc, view);
+        let grad_busy = self.gradient_handles(ui, &painter, &resp, doc, view) || self.bend_handles(ui, &painter, &resp, doc, view);
         let guide_busy = grad_busy || self.handle_guides(ui, &resp, doc, rect, view);
         if !guide_busy {
             self.handle_edit(ui, &resp, doc, tex, view, frame.as_ref());
@@ -389,10 +405,16 @@ impl Viewport {
             self.reset_camera();
         }
 
+        let zoom = format!("{:.0}", self.zoom * 100.0);
+        let hint = if doc.bend_editing().is_some() {
+            tf("{}%   точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово", &[&zoom])
+        } else {
+            tf("{}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки", &[&zoom])
+        };
         painter.text(
             rect.left_bottom() + egui::vec2(guides::RULER + 8.0, -8.0),
             egui::Align2::LEFT_BOTTOM,
-            tf("{}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки", &[&format!("{:.0}", self.zoom * 100.0)]),
+            hint,
             crate::theme::body(),
             crate::theme::p().viewport_text,
         );
@@ -445,6 +467,106 @@ impl Viewport {
         }
         if resp.drag_stopped() {
             self.grad_drag = None;
+        }
+        true
+    }
+
+    /// Точки изгиба выбранной части. В эталоне (режим расстановки) клик добавляет точку, перетаскивание
+    /// двигает, ПКМ удаляет. В состоянии точку тянут, и картинка сгибается в предыдущей точке.
+    /// `true`, если жест занят точками.
+    fn bend_handles(&mut self, ui: &egui::Ui, painter: &egui::Painter, resp: &egui::Response, doc: &mut Document, view: Affine2) -> bool {
+        let editing = doc.bend_editing();
+        if editing.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            doc.bend_edit = false;
+        }
+        let posing = || {
+            doc.selected
+                .filter(|id| doc.state.is_some() && doc.selection.len() == 1 && doc.project.rig.parts.get(*id).is_some_and(|p| p.bendable() && !p.locked))
+        };
+        // в эталоне вне расстановки цепочка только показывается
+        let shown = || doc.selected.filter(|id| doc.selection.len() == 1 && doc.project.rig.parts.get(*id).is_some_and(|p| p.bendable()));
+        let Some(id) = editing.or_else(posing).or_else(shown) else {
+            self.bend_drag = None;
+            return false;
+        };
+        let interactive = editing.is_some() || posing().is_some();
+        let rig = &doc.project.rig;
+        let (state, frame) = (doc.current_state(), doc.frame as f32);
+        let m = view * rig.world(id, state, frame);
+        let points = rig.parts[id].bend.clone();
+        let angles = rig.bend_of(id, state, frame);
+        let joints = if points.len() >= 2 { Deform { points: points.clone(), angles }.joints() } else { points.clone() };
+        let screen: Vec<Pos2> = joints.iter().map(|p| to_pos(m.transform_point2(*p))).collect();
+
+        let accent = crate::theme::GUIDE;
+        if screen.len() >= 2 {
+            painter.add(Shape::line(screen.clone(), Stroke::new(2.0, accent)));
+        }
+        for (k, p) in screen.iter().enumerate() {
+            // основание — закрашенное: от него идёт цепочка
+            let fill = if k == 0 { accent } else { crate::theme::p().handle_fill };
+            painter.circle(*p, 5.5, fill, Stroke::new(2.0, accent));
+        }
+
+        if !interactive {
+            self.bend_drag = None;
+            return false;
+        }
+        let to_local = |p: Pos2| m.inverse().transform_point2(Vec2::new(p.x, p.y));
+        // в состоянии основание не тянется: сгибаются точки после него
+        let first = if editing.is_some() { 0 } else { 1 };
+        let hit = |p: Pos2| screen.iter().enumerate().skip(first).find(|(_, q)| (**q - p).length() <= 9.0).map(|(k, _)| k);
+        let hovered = resp.hover_pos().and_then(hit);
+        if hovered.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        } else if editing.is_some() && resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+
+        if editing.is_some() {
+            let pos = resp.interact_pointer_pos();
+            if resp.secondary_clicked() {
+                if let Some(k) = pos.and_then(hit) {
+                    doc.checkpoint();
+                    doc.project.rig.parts[id].bend.remove(k);
+                    doc.touch();
+                }
+            } else if resp.clicked() && pos.and_then(hit).is_none() && points.len() < MAX_BEND_POINTS {
+                if let Some(p) = pos {
+                    doc.checkpoint();
+                    doc.project.rig.parts[id].bend.push(to_local(p));
+                    doc.touch();
+                }
+            }
+        }
+
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(index) = ui.input(|i| i.pointer.press_origin()).and_then(hit) {
+                doc.checkpoint();
+                let origin = ui.input(|i| i.pointer.press_origin()).map(to_local).unwrap_or_default();
+                let start_dir = if index > 0 { (origin - joints[index - 1]).to_angle() } else { 0.0 };
+                self.bend_drag = Some(BendDrag { part: id, index, start: angles, start_dir });
+            }
+        }
+        let busy = editing.is_some() || hovered.is_some();
+        let Some(drag) = self.bend_drag.as_ref().filter(|d| d.part == id) else { return busy };
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
+            let local = to_local(p);
+            if editing.is_some() {
+                doc.project.rig.parts[id].bend[drag.index] = local;
+                doc.touch();
+            } else {
+                let j = drag.index - 1;
+                let turn = (local - joints[j]).to_angle() - drag.start_dir;
+                let mut a = drag.start;
+                // кратчайший поворот: без скачка через ±180°
+                a.0[j] += (turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                doc.write_bend(id, a);
+            }
+        }
+        if resp.drag_stopped() {
+            self.bend_drag = None;
         }
         true
     }
@@ -776,38 +898,26 @@ fn draw_items(
         let r = Rect::from_min_max(to_pos(view.transform_point2(d.min)), to_pos(view.transform_point2(d.max)));
         painter.image(d.texture, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
     };
-    let quad = |handle: egui::TextureId, size: Vec2, m: Affine2, c: Color32| {
-        let mut mesh = egui::Mesh::with_texture(handle);
-        let corners = [(Vec2::ZERO, (0.0, 0.0)), (Vec2::new(size.x, 0.0), (1.0, 0.0)), (size, (1.0, 1.0)), (Vec2::new(0.0, size.y), (0.0, 1.0))];
-        for (p, (u, v)) in corners {
-            mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(m.transform_point2(p)), uv: Pos2::new(u, v), color: c });
-        }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        Shape::mesh(mesh)
-    };
     let to8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-    // с градиентной маской: квад дробится на сетку, прозрачность — по вершинам
-    let masked = |handle: egui::TextureId, size: Vec2, it: &DrawItem<'_>, c: Color32| {
-        const N: usize = 16;
+    // обычный спрайт — квад; с градиентной маской или изгибом — сетка (маска по вершинам, изгиб — сдвигом вершин)
+    let sprite_mesh = |handle: egui::TextureId, size: Vec2, it: &DrawItem<'_>, c: Color32, masks: bool| {
+        let masks = masks && !it.masks.is_empty();
         let mut mesh = egui::Mesh::with_texture(handle);
-        for j in 0..=N {
-            for i in 0..=N {
-                let uv = Vec2::new(i as f32 / N as f32, j as f32 / N as f32);
-                let world = it.world.transform_point2(uv * size);
-                let k = ukey_core::effects::mask_factor(&it.masks, world);
-                let col =
-                    Color32::from_rgba_premultiplied((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8, (c.a() as f32 * k) as u8);
-                mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(view.transform_point2(world)), uv: Pos2::new(uv.x, uv.y), color: col });
-            }
+        let n = if masks { 16 } else { 1 };
+        let grid = GridMesh::new(size, it.deform.as_ref(), n);
+        let m = view * it.world;
+        for (rest, bent) in grid.rest.iter().zip(&grid.bent) {
+            let col = if masks {
+                let k = ukey_core::effects::mask_factor(&it.masks, it.world.transform_point2(*rest));
+                Color32::from_rgba_premultiplied((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8, (c.a() as f32 * k) as u8)
+            } else {
+                c
+            };
+            let uv = *rest / size;
+            mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(m.transform_point2(*bent)), uv: Pos2::new(uv.x, uv.y), color: col });
         }
-        let w = (N + 1) as u32;
-        for j in 0..N as u32 {
-            for i in 0..N as u32 {
-                let a = j * w + i;
-                mesh.add_triangle(a, a + 1, a + w + 1);
-                mesh.add_triangle(a, a + w + 1, a + w);
-            }
+        for [a, b, c] in grid.triangles() {
+            mesh.add_triangle(a as u32, b as u32, c as u32);
         }
         Shape::mesh(mesh)
     };
@@ -822,28 +932,19 @@ fn draw_items(
         }
         let Some(t) = tex.get(ctx, dir, it.sprite) else { continue };
         let (id, size) = (t.handle.id(), t.size);
-        let m = view * it.world;
         let fx = it.color;
         // проход 1: умножение цвета и прозрачность (вершинный цвет премультиплицирован)
         let c = color.unwrap_or_else(|| {
             let a = fx.alpha;
             Color32::from_rgba_premultiplied(to8(fx.mul[0] * a), to8(fx.mul[1] * a), to8(fx.mul[2] * a), to8(a))
         });
-        if it.masks.is_empty() || color.is_some() {
-            painter.add(quad(id, size, m, c));
-        } else {
-            painter.add(masked(id, size, it, c));
-        }
+        painter.add(sprite_mesh(id, size, it, c, color.is_none()));
         // проход 2: добавка цвета (тон, осветление) — белый силуэт с нулевой альфой = аддитивное смешение
         if color.is_none() && fx.has_add() {
             if let Some(sil) = tex.silhouette(ctx, dir, it.sprite) {
                 let a = fx.alpha;
                 let add = Color32::from_rgba_premultiplied(to8(fx.add[0] * a), to8(fx.add[1] * a), to8(fx.add[2] * a), 0);
-                if it.masks.is_empty() {
-                    painter.add(quad(sil, size, m, add));
-                } else {
-                    painter.add(masked(sil, size, it, add));
-                }
+                painter.add(sprite_mesh(sil, size, it, add, true));
             }
         }
     }

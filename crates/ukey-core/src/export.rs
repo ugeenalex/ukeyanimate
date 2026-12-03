@@ -8,6 +8,7 @@ use glam::{Affine2, Vec2};
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
+use crate::bend::{Deform, GridMesh};
 use crate::effects::{DropShadow, Outline, OutlinePos};
 use crate::rig::{DrawItem, LayerFx, PartId, Rig};
 
@@ -34,7 +35,22 @@ pub struct SheetMeta {
 }
 
 fn quad_corners(world: Affine2, size: Vec2) -> [Vec2; 4] {
-    [Vec2::ZERO, Vec2::new(size.x, 0.0), size, Vec2::new(0.0, size.y)].map(|p| world.transform_point2(p))
+    rect_corners(world, Vec2::ZERO, size)
+}
+
+fn rect_corners(world: Affine2, lo: Vec2, hi: Vec2) -> [Vec2; 4] {
+    [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)].map(|p| world.transform_point2(p))
+}
+
+/// Углы прямоугольника, в который попадает картинка элемента (с учётом изгиба), под матрицей `m`.
+fn item_corners(m: Affine2, item: &DrawItem<'_>, img: &RgbaImage) -> [Vec2; 4] {
+    match &item.deform {
+        Some(d) => {
+            let (lo, hi) = GridMesh::new(sprite_size(img), Some(d), 1).bounds();
+            rect_corners(m, lo, hi)
+        }
+        None => quad_corners(m, sprite_size(img)),
+    }
 }
 
 /// Общие границы всех кадров состояния в мировых координатах.
@@ -46,7 +62,7 @@ pub fn state_bounds(rig: &Rig, si: Option<usize>, frames: u32, sprites: &SpriteL
         let items = rig.evaluate(state, f as f32);
         for item in &items {
             let Some(img) = sprites.get(item.sprite) else { continue };
-            let corners = quad_corners(item.world, sprite_size(img));
+            let corners = item_corners(item.world, item, img);
             // размытие и пикселизация расплываются за края спрайта
             let spread = Vec2::splat(item.blur * 1.5 + item.pixelate);
             for c in corners {
@@ -110,8 +126,7 @@ fn over(dst: &mut [f32; 4], src: [f32; 4]) {
 }
 
 /// Пиксели буфера `w×h`, которые может задеть изображение `size` под матрицей `m`.
-fn covered_pixels(m: Affine2, size: Vec2, w: u32, h: u32) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
-    let corners = quad_corners(m, size);
+fn covered_pixels(corners: &[Vec2], w: u32, h: u32) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
     let lo = corners.iter().fold(Vec2::splat(f32::INFINITY), |a, c| a.min(*c)).floor().max(Vec2::ZERO);
     let hi = corners.iter().fold(Vec2::splat(f32::NEG_INFINITY), |a, c| a.max(*c)).ceil().min(Vec2::new(w as f32, h as f32));
     if !(hi.x > lo.x && hi.y > lo.y) {
@@ -126,12 +141,47 @@ fn for_each_pixel(item: &DrawItem<'_>, img: &RgbaImage, w: u32, h: u32, to_buf: 
     if m.matrix2.determinant().abs() < 1e-8 {
         return;
     }
+    if let Some(d) = &item.deform {
+        return for_each_bent_pixel(item.world, d, img, w, h, m, f);
+    }
     let (inv, buf_to_world) = (m.inverse(), to_buf.inverse());
-    let (xs, ys) = covered_pixels(m, Vec2::new(img.width() as f32, img.height() as f32), w, h);
+    let (xs, ys) = covered_pixels(&quad_corners(m, sprite_size(img)), w, h);
     for y in ys {
         for x in xs.clone() {
             let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
             f((y * w + x) as usize, buf_to_world.transform_point2(p), inv.transform_point2(p));
+        }
+    }
+}
+
+/// Изогнутая картинка: растеризация треугольников сетки. Маски берутся в точке до изгиба,
+/// чтобы градиент «ехал» вместе с картинкой.
+fn for_each_bent_pixel(world: Affine2, d: &Deform, img: &RgbaImage, w: u32, h: u32, m: Affine2, mut f: impl FnMut(usize, Vec2, Vec2)) {
+    let mesh = GridMesh::new(sprite_size(img), Some(d), 1);
+    let buf: Vec<Vec2> = mesh.bent.iter().map(|p| m.transform_point2(*p)).collect();
+    // правило «верх-лево» по направлению ребра: общее ребро соседних треугольников рисуется один раз
+    let owns = |e: f32, d: Vec2| e > 0.0 || (e == 0.0 && (d.y > 0.0 || (d.y == 0.0 && d.x > 0.0)));
+    for [i0, i1, i2] in mesh.triangles() {
+        let (mut a, mut b, c) = (buf[i0], buf[i1], buf[i2]);
+        let (mut ra, mut rb, rc) = (mesh.rest[i0], mesh.rest[i1], mesh.rest[i2]);
+        let mut area = (b - a).perp_dot(c - a);
+        if area.abs() < 1e-9 {
+            continue;
+        }
+        if area < 0.0 {
+            (a, b, ra, rb) = (b, a, rb, ra);
+            area = -area;
+        }
+        let (xs, ys) = covered_pixels(&[a, b, c], w, h);
+        for y in ys {
+            for x in xs.clone() {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let (e0, e1, e2) = ((c - b).perp_dot(p - b), (a - c).perp_dot(p - c), (b - a).perp_dot(p - a));
+                if owns(e0, c - b) && owns(e1, a - c) && owns(e2, b - a) {
+                    let src = (ra * e0 + rb * e1 + rc * e2) / area;
+                    f((y * w + x) as usize, world.transform_point2(src), src);
+                }
+            }
         }
     }
 }
@@ -321,7 +371,7 @@ pub fn render_layer(items: &[DrawItem<'_>], layer: &EffectLayer, sprites: &Sprit
 }
 
 fn member_corners<'a>(items: &'a [DrawItem<'_>], layer: &'a EffectLayer, sprites: &'a SpriteLib, m: Affine2) -> impl Iterator<Item = Vec2> + 'a {
-    layer.members.iter().filter_map(move |&i| Some(quad_corners(m * items[i].world, sprite_size(sprites.get(items[i].sprite)?)))).flatten()
+    layer.members.iter().filter_map(move |&i| Some(item_corners(m * items[i].world, &items[i], sprites.get(items[i].sprite)?))).flatten()
 }
 
 fn render_shadow(
@@ -454,7 +504,7 @@ pub fn render_filtered(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, 
     let scale = view_scale(view);
     let (r, margin) = blur_params(item.blur, scale);
     let block = if item.pixelate > 1.0 { item.pixelate * scale } else { 0.0 };
-    let (mut lo, mut w, mut h) = layer_region(quad_corners(view * item.world, sprite_size(img)), margin + block, clip)?;
+    let (mut lo, mut w, mut h) = layer_region(item_corners(view * item.world, item, img), margin + block, clip)?;
     let anchor = view.transform_point2(grid);
     if block > 0.0 {
         // область по границам блоков, чтобы крайние блоки были целыми
@@ -813,6 +863,44 @@ mod tests {
         assert!((rig.effect_of(id, Some(st), 4.0).blur - 3.0).abs() < 1e-5);
         let old: crate::effects::FxOffset = serde_json::from_str(r#"{"alpha":0.5,"brightness":0.0,"tint_amount":0.0}"#).unwrap();
         assert_eq!(old.blur, 0.0);
+    }
+
+    #[test]
+    fn bend_points() {
+        let mut rig = Rig::default();
+        let id = rig.add_part("ear", Some("ear".into()), Vec2::new(5.0, 0.0), None);
+        rig.parts[id].base.pos = Vec2::new(60.0, 10.0);
+        rig.parts[id].bend = vec![Vec2::new(5.0, 0.0), Vec2::new(5.0, 50.0), Vec2::new(5.0, 100.0)];
+        let mut lib = SpriteLib::new();
+        lib.insert("ear".into(), RgbaImage::from_pixel(10, 100, Rgba([0, 255, 0, 255])));
+        rig.states.push(State::new("s", 10));
+        // без изгиба сетка рисует картинку как есть: целиком, без щелей и двойных рёбер
+        let mut a = crate::bend::BendAngles::default();
+        a.0[0] = 1e-4;
+        rig.set_bend(id, 0, 0, a);
+        let items = rig.evaluate(Some(&rig.states[0]), 0.0);
+        assert!(items[0].deform.is_some());
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 120, 120, Vec2::ZERO);
+        let total: f32 = img.pixels().map(|p| p[3] as f32 / 255.0).sum();
+        assert!((total - 1000.0).abs() < 2.0, "{total}");
+        // внутри — сплошная заливка: ни щелей, ни двойных рёбер
+        assert!((56..64).all(|x| (11..109).all(|y| img.get_pixel(x, y)[3] == 255)));
+
+        // локоть на 90°: нижняя половина уходит влево по горизонтали
+        a.0 = [0.0; 7];
+        a.0[1] = std::f32::consts::FRAC_PI_2;
+        rig.set_bend(id, 0, 0, a);
+        let img = render_items(&rig.evaluate(Some(&rig.states[0]), 0.0), &lib, Affine2::IDENTITY, 120, 120, Vec2::ZERO);
+        assert_eq!(img.get_pixel(60, 20)[3], 255); // верх на месте
+        assert_eq!(img.get_pixel(60, 80)[3], 0); // низа там больше нет
+        assert_eq!(img.get_pixel(25, 60)[3], 255); // он слева
+                                                   // ключ один: поза и изгиб на одном кадре, двигаются вместе
+        let tr = &rig.states[0].tracks[id];
+        assert_eq!(tr.key_frames(), vec![0]);
+        assert!(tr.pos.get(0).is_some() && tr.bend.get(0).is_some());
+        let json = serde_json::to_string(&rig).unwrap();
+        let back: Rig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.parts[id].bend.len(), 3);
     }
 
     #[test]

@@ -57,6 +57,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
             transform_rows(ui, doc, tex, &ctx, id, st);
             misc_rows(ui, doc, id);
         });
+        bend_section(ui, doc, id);
         if doc.state.is_some() {
             effects_section(ui, doc, id);
         } else {
@@ -425,6 +426,55 @@ fn flip(doc: &mut Document, horizontal: bool) {
 }
 
 /// Цветовые эффекты части. В эталоне — значения части, в состоянии — ключи на текущем кадре.
+/// Точки изгиба: в эталоне — расстановка, в состоянии — углы сгиба на текущем кадре.
+fn bend_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
+    let part = &doc.project.rig.parts[id];
+    if part.sprite.is_none() || (doc.state.is_some() && !part.bendable()) {
+        return;
+    }
+    let count = part.bend.len();
+    widgets::section(ui, "sec-bend", tr("Изгиб"), |ui| {
+        let Some(_) = doc.state else {
+            row(ui, tr("Точки"), |ui| {
+                let label = if doc.bend_edit { tr("Готово") } else { tr("Расставить") };
+                if ui.add(egui::Button::new(label).selected(doc.bend_edit)).on_hover_text(tr("Расставлять точки изгиба во вьюпорте")).clicked()
+                {
+                    doc.bend_edit = !doc.bend_edit;
+                }
+                ui.label(tf("{} из {}", &[&count, &ukey_core::MAX_BEND_POINTS]));
+            });
+            row(ui, "", |ui| {
+                if ui.add_enabled(count > 0, egui::Button::new(tr("Очистить"))).clicked() {
+                    doc.checkpoint();
+                    doc.project.rig.parts[id].bend.clear();
+                    doc.touch();
+                }
+            });
+            let note = tr("Точки ставятся от основания к кончику (плечо, локоть, кисть). Сгибать — в состоянии: тяните точки во вьюпорте");
+            ui.label(egui::RichText::new(note).color(theme::p().text_weak));
+            return;
+        };
+        let before = doc.project.rig.bend_of(id, doc.current_state(), doc.frame as f32);
+        let mut deg = before.0.map(f32::to_degrees);
+        let mut changed = false;
+        for (k, a) in deg.iter_mut().enumerate().take(count - 1) {
+            let r = row(ui, &tf("Сгиб {}", &[&(k + 1)]), |ui| num(ui, a, "", "°", 0.5, 1));
+            doc.track(&r);
+            changed |= r.changed();
+        }
+        if ui.add_enabled(!before.is_zero(), egui::Button::new(tr("Выпрямить"))).clicked() {
+            doc.checkpoint();
+            deg = [0.0; ukey_core::MAX_BEND_POINTS - 1];
+            changed = true;
+        }
+        if changed {
+            doc.write_bend(id, ukey_core::BendAngles(deg.map(f32::to_radians)));
+        }
+        let note = tr("Сгиб записывается в ключ слоя на текущем кадре вместе с позой");
+        ui.label(egui::RichText::new(note).color(theme::p().text_weak));
+    });
+}
+
 fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
     widgets::section(ui, "sec-fx", tr("Эффекты"), |ui| {
         let before = doc.project.rig.effect_of(id, doc.current_state(), doc.frame as f32);
