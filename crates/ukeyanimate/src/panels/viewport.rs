@@ -133,6 +133,11 @@ struct FxDraws {
     filtered: Vec<FxDraw>,
 }
 
+/// Элемент рисуется CPU-рендером в текстуру: фильтры или обрезка слоем-маской.
+fn cpu_drawn(it: &DrawItem<'_>) -> bool {
+    needs_filter(it) || !it.clips.is_empty()
+}
+
 /// Хэш того, от чего зависит картинка элемента.
 fn hash_item(it: &DrawItem<'_>, h: &mut impl Hasher) {
     it.sprite.hash(h);
@@ -140,6 +145,9 @@ fn hash_item(it: &DrawItem<'_>, h: &mut impl Hasher) {
     (it.color.mul.map(f32::to_bits), it.color.add.map(f32::to_bits), it.color.alpha.to_bits(), it.blur.to_bits()).hash(h);
     for m in &it.masks {
         (m.world_to_local.to_cols_array().map(f32::to_bits), m.from.to_array().map(f32::to_bits), m.to.to_array().map(f32::to_bits)).hash(h);
+    }
+    for c in &it.clips {
+        (c.sprite, c.world_to_local.to_cols_array().map(f32::to_bits)).hash(h);
     }
     if let Some(d) = &it.deform {
         d.points.iter().for_each(|p| p.to_array().map(f32::to_bits).hash(h));
@@ -277,7 +285,7 @@ impl Viewport {
         };
         self.fx_cache.retain(|key, _| match key {
             FxKey::Layer(p, k) => layers.iter().any(|l| l.owner == *p && kind(&l.fx) == *k),
-            FxKey::Filter(p) => items.iter().any(|it| it.part == *p && needs_filter(it)),
+            FxKey::Filter(p) => items.iter().any(|it| it.part == *p && cpu_drawn(it)),
         });
         let mut out = FxDraws::default();
 
@@ -301,7 +309,7 @@ impl Viewport {
                 hash_item(&items[i], &mut h);
             }
             let found = self.fx_texture(ctx, FxKey::Layer(layer.owner, kind(&layer.fx)), h.finish(), k, egui::TextureOptions::LINEAR, || {
-                let lib = tex.cpu_lib(dir, layer.members.iter().copied().chain(below).map(|i| items[i].sprite));
+                let lib = tex.cpu_lib(dir, layer.members.iter().copied().chain(below).flat_map(|i| items[i].sprites()));
                 render_layer(items, layer, lib, Affine2::from_scale(Vec2::splat(k)), None)
             });
             if let Some((texture, min, max)) = found {
@@ -309,16 +317,26 @@ impl Viewport {
             }
         }
 
-        for (index, it) in items.iter().enumerate().filter(|(_, it)| needs_filter(it)) {
+        // только обрезка маской — считаем в разрешении экрана (с шагом ×2), чтобы при приближении не мылилось
+        let sharp = (2.0f32).powf(self.zoom.log2().ceil()).clamp(1.0, 4.0);
+        for (index, it) in items.iter().enumerate().filter(|(_, it)| cpu_drawn(it)) {
             // пиксели должны остаться резкими — считаем 1:1 и рисуем без сглаживания
             let pixelated = it.pixelate > 1.0;
-            let k = if !pixelated && it.blur > 8.0 { 0.5f32 } else { 1.0 };
+            let k = if pixelated {
+                1.0
+            } else if it.blur > 8.0 {
+                0.5f32
+            } else if needs_filter(it) {
+                1.0
+            } else {
+                sharp
+            };
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (k.to_bits(), it.pixelate.to_bits(), grid.x.to_bits(), grid.y.to_bits()).hash(&mut h);
             hash_item(it, &mut h);
             let options = if pixelated { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
             let found = self.fx_texture(ctx, FxKey::Filter(it.part), h.finish(), k, options, || {
-                let lib = tex.cpu_lib(dir, [it.sprite]);
+                let lib = tex.cpu_lib(dir, it.sprites());
                 render_filtered(it, lib, Affine2::from_scale(Vec2::splat(k)), None, grid)
             });
             if let Some((texture, min, max)) = found {
@@ -367,6 +385,20 @@ impl Viewport {
         let items = rig.evaluate(state, doc.frame as f32);
         let fx = self.fx_draws(&ctx, tex, dir.as_deref(), &items, doc.project.canvas.world_min());
         draw_items(&painter, &ctx, tex, dir.as_deref(), &items, view, Look::Effects(&fx));
+        // выделенная маска сама не рисуется — показываем её полупрозрачной
+        for id in doc.selection.iter().copied().filter(|id| rig.parts.get(*id).is_some_and(|p| p.mask)) {
+            let Some(t) = rig.sprite_of(id, state).and_then(|s| tex.get(&ctx, dir.as_deref(), s)) else { continue };
+            let m = view * rig.world(id, state, doc.frame as f32);
+            let mut mesh = egui::Mesh::with_texture(t.handle.id());
+            let c = Color32::from_rgba_unmultiplied(0x00, 0xC8, 0xE6, 70);
+            let corners = [Vec2::ZERO, Vec2::new(t.size.x, 0.0), t.size, Vec2::new(0.0, t.size.y)];
+            for (p, uv) in corners.iter().zip([Pos2::new(0.0, 0.0), Pos2::new(1.0, 0.0), Pos2::new(1.0, 1.0), Pos2::new(0.0, 1.0)]) {
+                mesh.vertices.push(egui::epaint::Vertex { pos: to_pos(m.transform_point2(*p)), uv, color: c });
+            }
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            painter.add(Shape::mesh(mesh));
+        }
 
         // остальные выделенные — тонкой рамкой, основная — с ручками
         for id in doc.selection.clone() {

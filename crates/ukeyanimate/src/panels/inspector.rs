@@ -277,6 +277,15 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
     let mut visible = doc.project.rig.visible_of(id, state);
     let mut z = doc.project.rig.z_of(id, state);
 
+    if doc.state.is_none() && doc.project.rig.parts[id].sprite.is_some() {
+        let mut mask = doc.project.rig.parts[id].mask;
+        let r = row(ui, tr("Маска"), |ui| ui.checkbox(&mut mask, tr("обрезает вложенные слои")));
+        if r.changed() {
+            doc.checkpoint();
+            doc.project.rig.parts[id].mask = mask;
+            doc.touch();
+        }
+    }
     let vis = row(ui, tr("Видимость"), |ui| ui.checkbox(&mut visible, ""));
     let zr = row(ui, tr("Z-порядок"), |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, widgets::field_w(ui)));
     doc.track(&zr);

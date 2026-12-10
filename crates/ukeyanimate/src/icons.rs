@@ -16,6 +16,7 @@ pub const EYE: ImageSource<'static> = egui::include_image!("../assets/icons/eye.
 pub const EYE_OFF: ImageSource<'static> = egui::include_image!("../assets/icons/eye-off.svg");
 pub const LOCK: ImageSource<'static> = egui::include_image!("../assets/icons/lock.svg");
 pub const LOCK_OPEN: ImageSource<'static> = egui::include_image!("../assets/icons/lock-open.svg");
+pub const MASK: ImageSource<'static> = egui::include_image!("../assets/icons/mask.svg");
 pub const FOLDER: ImageSource<'static> = egui::include_image!("../assets/icons/folder.svg");
 pub const IMAGE: ImageSource<'static> = egui::include_image!("../assets/icons/photo.svg");
 pub const TRASH: ImageSource<'static> = egui::include_image!("../assets/icons/trash.svg");

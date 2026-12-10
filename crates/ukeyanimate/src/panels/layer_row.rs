@@ -143,7 +143,11 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
         }
     }
     let x0 = x_arrow + 18.0;
-    let icon = if part.sprite.is_some() { icons::IMAGE } else { icons::FOLDER };
+    let icon = match (part.sprite.is_some(), part.mask) {
+        (true, true) => icons::MASK,
+        (true, false) => icons::IMAGE,
+        (false, _) => icons::FOLDER,
+    };
     let icon_rect = Rect::from_center_size(Pos2::new(x0 + 8.0, rect.center().y), egui::vec2(16.0, 16.0));
     egui::Image::new(icon).tint(theme::p().text_weak).paint_at(ui, icon_rect);
     let name_color = if visible { theme::p().text } else { theme::p().text_weak };

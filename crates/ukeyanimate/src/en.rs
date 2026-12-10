@@ -296,4 +296,10 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Выпрямить", "Straighten"),
     ("Сгиб записывается в ключ слоя на текущем кадре вместе с позой", "The bend is saved in the layer key on the current frame together with the pose"),
     ("{}%   точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово", "{}%   bend points: click — add (base to tip) · drag — move · right-click — delete · Esc — done"),
+    ("Маска", "Mask"),
+    ("Не удалось открыть картинку маски", "Could not open the mask image"),
+    ("Недавние файлы", "Recent files"),
+    ("Очистить список", "Clear list"),
+    ("обрезает вложенные слои", "clips nested layers"),
+    ("Новая маска: картинка-маска, выделенные слои окажутся внутри", "New mask: pick a mask image, the selected layers go inside"),
 ];

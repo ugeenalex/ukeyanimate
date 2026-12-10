@@ -230,9 +230,17 @@ impl App {
         match Document::open(&path) {
             Ok(doc) => {
                 self.add_tab(doc);
+                self.settings.push_recent(&path);
                 self.info(tf("Открыт {}", &[&(path.display())]));
             }
-            Err(e) => self.error(tf("Ошибка открытия: {}", &[&t_err(&e)])),
+            Err(e) => {
+                // пропавший файл убираем из недавних
+                if !path.exists() {
+                    self.settings.recent.retain(|p| *p != path);
+                    self.settings.save();
+                }
+                self.error(tf("Ошибка открытия: {}", &[&t_err(&e)]))
+            }
         }
     }
 
@@ -252,6 +260,7 @@ impl App {
     fn save_to(&mut self, path: PathBuf) -> bool {
         match self.doc.save_to(&path) {
             Ok(()) => {
+                self.settings.push_recent(&path);
                 self.textures.clear(); // ключи спрайтов могли стать относительными
                 self.info(tf("Сохранено: {}", &[&(path.display())]));
                 true
@@ -362,6 +371,11 @@ impl App {
             JobResult::ImportPicked(paths) if !paths.is_empty() => {
                 let n = self.doc.import_sprites(&paths);
                 self.info(tf("Импортировано спрайтов: {}", &[&n]));
+            }
+            JobResult::MaskPicked(Some(path)) => {
+                if !self.doc.add_mask(&path) {
+                    self.error(tr("Не удалось открыть картинку маски"));
+                }
             }
             JobResult::ReplacePicked { part, state, path: Some(path) } => {
                 if !self.doc.project.rig.parts.contains_key(part) {
@@ -512,6 +526,27 @@ impl App {
                 if ui.button(tr("Открыть…   Ctrl+O")).clicked() {
                     self.jobs.pick_open(self.doc.dir());
                 }
+                ui.add_enabled_ui(!self.settings.recent.is_empty(), |ui| {
+                    ui.menu_button(tr("Недавние файлы"), |ui| {
+                        let mut open = None;
+                        for p in &self.settings.recent {
+                            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                            let label = egui::RichText::new(format!("{name}   {dir}"));
+                            if ui.button(label).on_hover_text(p.display().to_string()).clicked() {
+                                open = Some(p.clone());
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(tr("Очистить список")).clicked() {
+                            self.settings.recent.clear();
+                            self.settings.save();
+                        }
+                        if let Some(p) = open {
+                            self.open_path(p);
+                        }
+                    });
+                });
                 if ui.button(tr("Сохранить   Ctrl+S")).clicked() {
                     self.save(false, After::Nothing);
                 }
@@ -745,6 +780,9 @@ impl eframe::App for App {
             self.viewport.ui(ui, &mut self.doc, &mut self.textures, &self.onion);
         });
 
+        if let Some(TimelineAction::NewMask) = t_action {
+            self.jobs.pick_mask(self.doc.dir());
+        }
         if let Some(TimelineAction::ImportSprites) = t_action {
             self.jobs.pick_import(self.doc.dir());
         }

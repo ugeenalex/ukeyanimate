@@ -186,19 +186,23 @@ fn for_each_bent_pixel(world: Affine2, d: &Deform, img: &RgbaImage, w: u32, h: u
     }
 }
 
-/// Множитель масок элемента в мировой точке.
-fn masks_at(item: &DrawItem<'_>, world: Vec2) -> f32 {
-    if item.masks.is_empty() {
-        1.0
-    } else {
-        crate::effects::mask_factor(&item.masks, world)
+/// Множитель масок элемента в мировой точке: градиентные маски и слои-маски.
+fn masks_at(item: &DrawItem<'_>, world: Vec2, sprites: &SpriteLib) -> f32 {
+    let mut k = if item.masks.is_empty() { 1.0 } else { crate::effects::mask_factor(&item.masks, world) };
+    for c in &item.clips {
+        // картинки маски нет — маска ничего не пропускает
+        k *= sprites.get(c.sprite).map_or(0.0, |img| {
+            let p = c.world_to_local.transform_point2(world);
+            sample_alpha(img, p.x, p.y)
+        });
     }
+    k
 }
 
 /// Рисует элемент в премультиплицированный буфер `w×h`; `to_buf` переводит мир в пиксели буфера.
-fn draw_item(acc: &mut [[f32; 4]], w: u32, h: u32, item: &DrawItem<'_>, img: &RgbaImage, to_buf: Affine2) {
+fn draw_item(acc: &mut [[f32; 4]], w: u32, h: u32, item: &DrawItem<'_>, img: &RgbaImage, sprites: &SpriteLib, to_buf: Affine2) {
     for_each_pixel(item, img, w, h, to_buf, |i, world, src| {
-        let k = masks_at(item, world);
+        let k = masks_at(item, world, sprites);
         let s = item.color.apply_premul(sample_premul(img, src.x, src.y)).map(|c| c * k);
         if s[3] > 0.0 {
             over(&mut acc[i], s);
@@ -213,7 +217,7 @@ fn accumulate_alpha<'a, 'b: 'a>(buf: &mut [f32], w: u32, h: u32, items: impl Ite
         for_each_pixel(item, img, w, h, to_buf, |i, world, src| {
             let s = sample_alpha(img, src.x, src.y) * item.color.alpha;
             if s > 0.0 {
-                let s = s * masks_at(item, world);
+                let s = s * masks_at(item, world, sprites);
                 buf[i] = s + buf[i] * (1.0 - s);
             }
         });
@@ -519,7 +523,7 @@ pub fn render_filtered(item: &DrawItem<'_>, sprites: &SpriteLib, view: Affine2, 
     }
     let (wu, hu) = (w as usize, h as usize);
     let mut px = vec![[0.0f32; 4]; wu * hu];
-    draw_item(&mut px, w, h, item, img, Affine2::from_translation(-lo) * view);
+    draw_item(&mut px, w, h, item, img, sprites, Affine2::from_translation(-lo) * view);
     if r > 0 {
         let mut ch = vec![0.0f32; px.len()];
         for c in 0..4 {
@@ -604,7 +608,7 @@ pub fn render_items(items: &[DrawItem<'_>], sprites: &SpriteLib, view: Affine2, 
             continue;
         }
         let Some(img) = sprites.get(item.sprite) else { continue };
-        draw_item(&mut acc, w, h, item, img, view);
+        draw_item(&mut acc, w, h, item, img, sprites, view);
     }
     draw_layers(&mut acc, items.len());
     RgbaImage::from_fn(w, h, |x, y| {
@@ -863,6 +867,31 @@ mod tests {
         assert!((rig.effect_of(id, Some(st), 4.0).blur - 3.0).abs() < 1e-5);
         let old: crate::effects::FxOffset = serde_json::from_str(r#"{"alpha":0.5,"brightness":0.0,"tint_amount":0.0}"#).unwrap();
         assert_eq!(old.blur, 0.0);
+    }
+
+    #[test]
+    fn mask_layer_clips_children() {
+        let mut rig = Rig::default();
+        // маска 20×20 в (10,10), внутри — красный квадрат 60×60 в (0,0)
+        let mask = rig.add_part("mask", Some("m".into()), Vec2::ZERO, None);
+        rig.parts[mask].mask = true;
+        rig.parts[mask].base.pos = Vec2::new(10.0, 10.0);
+        let child = rig.add_part("fill", Some("f".into()), Vec2::ZERO, Some(mask));
+        rig.parts[child].base.pos = Vec2::new(-10.0, -10.0);
+        let mut lib = SpriteLib::new();
+        lib.insert("m".into(), RgbaImage::from_pixel(20, 20, Rgba([0, 0, 255, 255])));
+        lib.insert("f".into(), RgbaImage::from_pixel(60, 60, Rgba([255, 0, 0, 255])));
+        let items = rig.evaluate(None, 0.0);
+        assert_eq!(items.len(), 1, "маска сама не рисуется");
+        assert_eq!(items[0].clips.len(), 1);
+        let img = render_items(&items, &lib, Affine2::IDENTITY, 60, 60, Vec2::ZERO);
+        assert_eq!(*img.get_pixel(20, 20), Rgba([255, 0, 0, 255]));
+        assert_eq!(img.get_pixel(5, 5)[3], 0);
+        assert_eq!(img.get_pixel(40, 40)[3], 0);
+        // в файл флаг пишется только у масок
+        let json = serde_json::to_string(&rig).unwrap();
+        assert_eq!(json.matches("\"mask\":true").count(), 1);
+        assert!(!json.contains("\"mask\":false"));
     }
 
     #[test]

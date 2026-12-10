@@ -262,6 +262,36 @@ impl Document {
         self.select_only(Some(id));
     }
 
+    /// Слой-маска из картинки `path`: встаёт на место первого выделенного слоя (центром на нём),
+    /// выделенные слои переезжают внутрь без сдвига на экране.
+    pub fn add_mask(&mut self, path: &Path) -> bool {
+        let Ok((w, h)) = image::image_dimensions(path) else { return false };
+        self.checkpoint();
+        let roots = self.selected_roots();
+        let rig = &mut self.project.rig;
+        let first = roots.first().copied();
+        let parent = first.and_then(|r| rig.parts[r].parent);
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| tr("Маска").into());
+        let size = Vec2::new(w as f32, h as f32);
+        let key = self.sprite_key(path);
+        let rig = &mut self.project.rig;
+        let id = rig.add_part(name, Some(key), size * 0.5, parent);
+        rig.parts[id].mask = true;
+        if let Some(r) = first {
+            // центр маски — на центре вращения первого слоя
+            let at = rig.base_world(r).transform_point2(rig.parts[r].pivot);
+            let parent_world = parent.map_or(glam::Affine2::IDENTITY, |p| rig.base_world(p));
+            rig.parts[id].base.pos = parent_world.inverse().transform_point2(at);
+            rig.place_near(id, r, false);
+        }
+        for r in roots {
+            rig.reparent(r, Some(id), None);
+        }
+        self.select_only(Some(id));
+        self.changed();
+        true
+    }
+
     pub fn delete_selected(&mut self) {
         let roots = self.selected_roots();
         if roots.is_empty() {

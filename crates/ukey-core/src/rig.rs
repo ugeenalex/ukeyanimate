@@ -39,6 +39,9 @@ pub struct Part {
     /// Точки изгиба в пикселях изображения (основание первым). Меньше двух — изгиба нет.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bend: Vec<Vec2>,
+    /// Слой-маска: картинка не рисуется, а обрезает всё, что вложено внутрь (как папка).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mask: bool,
 }
 
 impl Part {
@@ -124,6 +127,22 @@ pub struct DrawItem<'a> {
     pub pixelate: f32,
     /// Изгиб картинки по точкам; `None` — картинка рисуется как есть.
     pub deform: Option<Deform>,
+    /// Слои-маски предков: элемент виден только там, где непрозрачны их картинки.
+    pub clips: Vec<Clip<'a>>,
+}
+
+/// Маска-картинка: альфа спрайта `sprite` в точке `world_to_local · p` умножает прозрачность.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clip<'a> {
+    pub sprite: &'a str,
+    pub world_to_local: Affine2,
+}
+
+impl<'a> DrawItem<'a> {
+    /// Все картинки, нужные для отрисовки элемента: своя и масок.
+    pub fn sprites(&self) -> impl Iterator<Item = &'a str> + '_ {
+        std::iter::once(self.sprite).chain(self.clips.iter().map(|c| c.sprite))
+    }
 }
 
 /// Эффект по силуэту поддерева.
@@ -141,11 +160,12 @@ pub struct LayerOwner {
 }
 
 /// Что наследуется при обходе дерева.
-struct Visit {
+struct Visit<'a> {
     id: PartId,
     world: Affine2,
     color: ColorXform,
     masks: Vec<Mask>,
+    clips: Vec<Clip<'a>>,
     layers: Vec<LayerOwner>,
     blur: f32,
     pixelate: f32,
@@ -177,6 +197,7 @@ impl Rig {
             collapsed: false,
             effect: Effect::default(),
             bend: Vec::new(),
+            mask: false,
         });
         self.siblings_mut(parent).push(id);
         id
@@ -374,9 +395,20 @@ impl Rig {
             .roots
             .iter()
             .rev()
-            .map(|r| Visit { id: *r, world: Affine2::IDENTITY, color: ColorXform::IDENTITY, masks: Vec::new(), layers: Vec::new(), blur: 0.0, pixelate: 0.0 })
+            .map(|r| Visit {
+                id: *r,
+                world: Affine2::IDENTITY,
+                color: ColorXform::IDENTITY,
+                masks: Vec::new(),
+                clips: Vec::new(),
+                layers: Vec::new(),
+                blur: 0.0,
+                pixelate: 0.0,
+            })
             .collect();
-        while let Some(Visit { id, world: parent, color: parent_color, mut masks, mut layers, blur: parent_blur, pixelate: parent_pixelate }) = stack.pop() {
+        while let Some(Visit { id, world: parent, color: parent_color, mut masks, mut clips, mut layers, blur: parent_blur, pixelate: parent_pixelate }) =
+            stack.pop()
+        {
             // Невидимая часть скрывает и потомков — как у слоёв в редакторах.
             if !self.visible_of(id, state) {
                 continue;
@@ -402,7 +434,9 @@ impl Rig {
             .into_iter()
             .flatten()
             .collect();
-            if let Some(sprite) = sprite.filter(|_| color.alpha > 0.0) {
+            // маска сама не рисуется: её картинка обрезает потомков
+            let clip = sprite.filter(|_| part.mask).map(|sprite| Clip { sprite, world_to_local: world.inverse() });
+            if let Some(sprite) = sprite.filter(|_| color.alpha > 0.0 && clip.is_none()) {
                 let mut item_masks = masks.clone();
                 item_masks.extend(own);
                 let order = out.len();
@@ -410,15 +444,27 @@ impl Rig {
                 item_layers.extend(own_layers.iter().map(|(o, _)| *o));
                 let angles = self.bend_of(id, state, frame);
                 let deform = (part.bendable() && !angles.is_zero()).then(|| Deform { points: part.bend.clone(), angles });
-                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, layers: item_layers, blur, pixelate, deform };
+                let item = DrawItem { part: id, sprite, world, color, masks: item_masks, clips: clips.clone(), layers: item_layers, blur, pixelate, deform };
                 out.push((self.z_of(id, state), order, item));
             }
             // детям маска передаётся, если это группа или так задано
-            if g.affect_children || sprite.is_none() {
+            // маска ведёт себя как группа
+            let group = sprite.is_none() || clip.is_some();
+            if g.affect_children || group {
                 masks.extend(own);
             }
-            layers.extend(own_layers.iter().filter(|(_, children)| *children || sprite.is_none()).map(|(o, _)| *o));
-            stack.extend(part.children.iter().rev().map(|c| Visit { id: *c, world, color, masks: masks.clone(), layers: layers.clone(), blur, pixelate }));
+            clips.extend(clip);
+            layers.extend(own_layers.iter().filter(|(_, children)| *children || group).map(|(o, _)| *o));
+            stack.extend(part.children.iter().rev().map(|c| Visit {
+                id: *c,
+                world,
+                color,
+                masks: masks.clone(),
+                clips: clips.clone(),
+                layers: layers.clone(),
+                blur,
+                pixelate,
+            }));
         }
         out.sort_by_key(|(z, order, _)| (*z, *order));
         out.into_iter().map(|(_, _, d)| d).collect()

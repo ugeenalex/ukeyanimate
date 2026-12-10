@@ -30,6 +30,8 @@ type GridInfo = (Rect, egui::Response, Option<(PartId, u32)>);
 /// Действия, которые выполняет App (файловые диалоги).
 pub enum TimelineAction {
     ImportSprites,
+    /// Новая маска: выбрать картинку и вложить в неё выделенные слои.
+    NewMask,
 }
 
 /// Что тащим по таймлайну.
@@ -47,9 +49,15 @@ enum Drag {
     Scrollbar {
         grab: f32,
     },
+    /// Рамка выделения ключей от точки нажатия (с Shift/Ctrl — добавляет к прежнему выделению).
+    Marquee {
+        origin: Pos2,
+    },
 }
 
 pub struct Timeline {
+    /// Выделение ключей до начала рамки (для Shift/Ctrl + рамка).
+    marquee_base: Vec<(PartId, u32)>,
     frame_w: f32,
     scroll_x: f32,
     drag: Option<Drag>,
@@ -59,7 +67,7 @@ pub struct Timeline {
 
 impl Default for Timeline {
     fn default() -> Self {
-        Self { frame_w: BASE_FRAME_W, scroll_x: 0.0, drag: None, menu_key: None }
+        Self { marquee_base: Vec::new(), frame_w: BASE_FRAME_W, scroll_x: 0.0, drag: None, menu_key: None }
     }
 }
 
@@ -224,6 +232,10 @@ impl Timeline {
         }
         if icons::button(ui, icons::FOLDER, tr("Новая группа")).clicked() {
             doc.add_group();
+        }
+        if icons::button(ui, icons::MASK, tr("Новая маска: картинка-маска, выделенные слои окажутся внутри")).clicked()
+        {
+            action = Some(TimelineAction::NewMask);
         }
         if icons::enabled_button(ui, !doc.selection.is_empty(), icons::TRASH, tr("Удалить выделенные части (Del)")).clicked() {
             doc.delete_selected();
@@ -484,6 +496,12 @@ impl Timeline {
             }
         }
 
+        if let (Some(Drag::Marquee { origin, .. }), Some(p)) = (self.drag, resp.interact_pointer_pos()) {
+            let area = Rect::from_two_pos(origin, p);
+            painter.rect_filled(area, 2.0, theme::p().accent.gamma_multiply(0.15));
+            painter.rect_stroke(area, 2.0, Stroke::new(1.0, theme::p().accent), egui::StrokeKind::Inside);
+        }
+
         // кадры за маркером конца затемнены
         let tail = Rect::from_min_max(Pos2::new(g.x(len).max(grid.left()), grid.top()), grid.max);
         painter.rect_filled(tail, 0.0, Color32::from_black_alpha(if theme::is_light() { 28 } else { 90 }));
@@ -631,7 +649,13 @@ impl Timeline {
                     doc.selected = Some(id);
                     Some(Drag::Keys { from: f, to: f })
                 }
-                None => Some(Drag::Scrub),
+                // с пустого места — рамка выделения ключей (бегунок двигают по линейке)
+                None => {
+                    let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or_default();
+                    let m = ui.input(|i| i.modifiers);
+                    self.marquee_base = if m.shift || m.command { doc.key_selection.iter().copied().collect() } else { Vec::new() };
+                    Some(Drag::Marquee { origin })
+                }
             };
         }
 
@@ -650,6 +674,17 @@ impl Timeline {
                 Drag::OnionBefore => onion.before = doc.frame.saturating_sub(g.edge_at(p.x)).min(30),
                 Drag::OnionAfter => onion.after = g.edge_at(p.x).saturating_sub(doc.frame + 1).min(30),
                 Drag::Scrollbar { .. } => {}
+                Drag::Marquee { origin, .. } => {
+                    let area = Rect::from_two_pos(*origin, p);
+                    let st = &doc.project.rig.states[si];
+                    let mut sel: std::collections::BTreeSet<(PartId, u32)> = self.marquee_base.iter().copied().collect();
+                    for (row, (id, _)) in rows.iter().enumerate() {
+                        let y = grid.top() + row as f32 * theme::LAYER_H;
+                        let Some(t) = st.tracks.get(*id) else { continue };
+                        sel.extend(t.key_frames().into_iter().filter(|f| key_rect(g, *f as i64, y).intersects(area)).map(|f| (*id, f)));
+                    }
+                    doc.key_selection = sel.into_iter().collect();
+                }
             }
         }
 
@@ -659,6 +694,16 @@ impl Timeline {
                     doc.checkpoint();
                     doc.shift_selected_keys(to as i64 - from as i64);
                     doc.frame = to;
+                }
+            }
+            if let Some(Drag::Marquee { .. }) = self.drag {
+                // слои с выделенными ключами — выделены и в дереве
+                let mut parts: Vec<PartId> = doc.key_selection.iter().map(|(p, _)| *p).collect();
+                parts.sort_unstable();
+                parts.dedup();
+                if !parts.is_empty() {
+                    doc.select_only(parts.first().copied());
+                    doc.selection = parts;
                 }
             }
             self.drag = None;
@@ -777,7 +822,8 @@ const KEY_GAP: f32 = 2.0;
 /// Ключ в ячейке кадра: во всю высоту строки (с отступами), шириной в кадр,
 /// но не шире высоты — при крупном масштабе ключ становится квадратом по центру кадра.
 fn key_rect(g: Geo, f: i64, row_top: f32) -> Rect {
-    let pad = 3.5;
+    // ключ ниже строки — между слоями остаётся воздух
+    let pad = 7.0;
     let h = theme::LAYER_H - pad * 2.0;
     let w = (g.fw - 2.0).min(h).max(2.0);
     let cx = g.x(f) + g.fw * 0.5;

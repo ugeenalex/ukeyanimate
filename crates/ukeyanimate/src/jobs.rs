@@ -26,6 +26,7 @@ pub enum JobResult {
     OpenPicked(Option<PathBuf>),
     SavePicked(Option<PathBuf>, After),
     ImportPicked(Vec<PathBuf>),
+    MaskPicked(Option<PathBuf>),
     ReplacePicked { part: PartId, state: Option<usize>, path: Option<PathBuf> },
     ExportFolderPicked(Option<PathBuf>),
     ExportDone(Result<(usize, PathBuf), String>),
@@ -91,6 +92,11 @@ impl Jobs {
     pub fn pick_import(&mut self, dir: Option<&Path>) {
         let d = Self::dialog(dir).add_filter("PNG", &["png"]);
         self.spawn(move || JobResult::ImportPicked(d.pick_files().unwrap_or_default()));
+    }
+
+    pub fn pick_mask(&mut self, dir: Option<&Path>) {
+        let d = Self::dialog(dir).add_filter("PNG", &["png"]);
+        self.spawn(move || JobResult::MaskPicked(d.pick_file()));
     }
 
     pub fn pick_replace(&mut self, dir: Option<&Path>, part: PartId, state: Option<usize>) {

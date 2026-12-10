@@ -23,11 +23,16 @@ pub struct Settings {
     pub ui_scale: f32,
     pub theme: ThemeKind,
     pub language: Lang,
+    /// Недавние проекты, последний открытый — первым.
+    pub recent: Vec<PathBuf>,
 }
+
+/// Сколько недавних файлов помнить.
+pub const RECENT_MAX: usize = 10;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { ui_scale: 1.0, theme: ThemeKind::Dark, language: Lang::from_env() }
+        Self { ui_scale: 1.0, theme: ThemeKind::Dark, language: Lang::from_env(), recent: Vec::new() }
     }
 }
 
@@ -39,6 +44,15 @@ fn path() -> Option<PathBuf> {
 impl Settings {
     pub fn load() -> Self {
         path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Поднимает файл наверх списка недавних и сохраняет настройки.
+    pub fn push_recent(&mut self, path: &std::path::Path) {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(RECENT_MAX);
+        self.save();
     }
 
     /// Ошибки записи не критичны: настройки просто не сохранятся.
