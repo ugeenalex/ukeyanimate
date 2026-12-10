@@ -302,4 +302,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Очистить список", "Clear list"),
     ("обрезает вложенные слои", "clips nested layers"),
     ("Новая маска: картинка-маска, выделенные слои окажутся внутри", "New mask: pick a mask image, the selected layers go inside"),
+    ("Обычный слой", "Regular layer"),
+    ("Слой снова рисуется, вложенные слои не обрезаются", "The layer is drawn again, nested layers are not clipped"),
+    ("Сделать маской", "Make mask"),
+    ("Слой перестанет рисоваться и будет обрезать вложенные в него слои", "The layer stops being drawn and clips the layers nested inside it"),
 ];

@@ -22,6 +22,8 @@ pub enum RowAction {
     DropNear(PartId, PartId, bool),
     Reorder(PartId, i32),
     Toggle(PartId),
+    /// Сделать слой маской (`true`) или обычным слоем.
+    Mask(PartId, bool),
 }
 
 /// Куда упадёт перетаскиваемая строка относительно строки под курсором.
@@ -221,6 +223,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
                 });
             }
         }
+        let (is_sprite, is_mask) = (part.sprite.is_some(), part.mask);
         resp.context_menu(|ui| {
             if ui.button(tr("Выше")).clicked() {
                 acts.push(RowAction::Reorder(id, -1));
@@ -233,6 +236,18 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
             if ui.button(tr("Сделать корневым")).clicked() {
                 acts.push(RowAction::Drop(id, None));
                 ui.close();
+            }
+            if is_sprite {
+                ui.separator();
+                let (label, hint) = if is_mask {
+                    (tr("Обычный слой"), tr("Слой снова рисуется, вложенные слои не обрезаются"))
+                } else {
+                    (tr("Сделать маской"), tr("Слой перестанет рисоваться и будет обрезать вложенные в него слои"))
+                };
+                if ui.button(label).on_hover_text(hint).clicked() {
+                    acts.push(RowAction::Mask(id, !is_mask));
+                    ui.close();
+                }
             }
         });
     }
@@ -278,6 +293,11 @@ pub fn apply(ui: &Ui, doc: &mut Document, acts: Vec<RowAction>) {
             RowAction::Reorder(id, d) => {
                 cp(doc);
                 doc.project.rig.move_sibling(id, d);
+            }
+            RowAction::Mask(id, on) => {
+                cp(doc);
+                doc.project.rig.parts[id].mask = on;
+                doc.touch();
             }
             RowAction::Toggle(id) => {
                 // свёртка — вид, а не правка: без шага истории
