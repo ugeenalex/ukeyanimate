@@ -172,3 +172,85 @@ pub fn panel_header(ui: &mut Ui, title: &str) {
     p.text(egui::pos2(rect.left() + 2.0, rect.center().y), egui::Align2::LEFT_CENTER, title, crate::theme::title(), theme::p().text);
     ui.add_space(4.0);
 }
+
+/// Ширина выпадающих меню: слева название, справа сочетание клавиш.
+pub const MENU_W: f32 = 280.0;
+const MENU_ROW_H: f32 = 28.0;
+const MENU_GUTTER: f32 = 24.0;
+
+/// Отметка слева от пункта меню. `Space` — пустое место под отметку, чтобы текст стоял в одну линию с галочками.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mark {
+    None,
+    Space,
+    Check(bool),
+    Radio(bool),
+}
+
+/// Пункт меню. По клику меню закрывается.
+pub fn menu_item(ui: &mut Ui, label: &str, shortcut: &str) -> Response {
+    menu_row(ui, true, Mark::None, label, shortcut)
+}
+
+/// Пункт меню, который может быть недоступен.
+pub fn menu_item_if(ui: &mut Ui, enabled: bool, label: &str, shortcut: &str) -> Response {
+    menu_row(ui, enabled, Mark::None, label, shortcut)
+}
+
+/// Пункт-переключатель с галочкой.
+pub fn menu_check(ui: &mut Ui, value: &mut bool, label: &str, shortcut: &str) -> Response {
+    let mut r = menu_row(ui, true, Mark::Check(*value), label, shortcut);
+    if r.clicked() {
+        *value = !*value;
+        r.mark_changed();
+    }
+    r
+}
+
+/// Пункт меню: название слева, сочетание клавиш (или пояснение) справа цветом `text_weak`.
+pub fn menu_row(ui: &mut Ui, enabled: bool, mark: Mark, label: &str, shortcut: &str) -> Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    // ширина — заданная меню через `set_min_width` (MENU_W), а не всё доступное место
+    let width = ui.min_rect().width().max(160.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, MENU_ROW_H), sense);
+    if ui.is_rect_visible(rect) {
+        let p = theme::p();
+        let painter = ui.painter();
+        let w = &ui.visuals().widgets.hovered;
+        if enabled && resp.hovered() {
+            painter.rect_filled(rect, w.corner_radius, w.weak_bg_fill);
+        }
+        let (text, weak) = if enabled { (p.text, p.text_weak) } else { (p.text_weak.gamma_multiply(0.6), p.text_weak.gamma_multiply(0.6)) };
+        let pad = ui.spacing().button_padding.x;
+        let mid = rect.center().y;
+        let mark_c = egui::pos2(rect.left() + pad + 7.0, mid);
+        match mark {
+            Mark::Check(on) => {
+                let b = egui::Rect::from_center_size(mark_c, egui::vec2(14.0, 14.0));
+                painter.rect_stroke(b, 3.0, Stroke::new(1.0, p.button_stroke), egui::StrokeKind::Inside);
+                if on {
+                    painter.rect_filled(b, 3.0, p.accent);
+                    let pts = [egui::pos2(b.left() + 3.0, mid), egui::pos2(b.left() + 6.0, mid + 3.0), egui::pos2(b.right() - 3.0, mid - 3.5)];
+                    painter.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.8, egui::Color32::WHITE)));
+                }
+            }
+            Mark::Radio(on) => {
+                painter.circle_stroke(mark_c, 6.5, Stroke::new(1.0, p.button_stroke));
+                if on {
+                    painter.circle_filled(mark_c, 3.5, p.accent);
+                }
+            }
+            Mark::None | Mark::Space => {}
+        }
+        let x = rect.left() + pad + if mark == Mark::None { 0.0 } else { MENU_GUTTER };
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        painter.text(egui::pos2(x, mid), egui::Align2::LEFT_CENTER, label, font.clone(), text);
+        if !shortcut.is_empty() {
+            painter.text(egui::pos2(rect.right() - pad, mid), egui::Align2::RIGHT_CENTER, shortcut, font, weak);
+        }
+    }
+    if resp.clicked() {
+        ui.close();
+    }
+    resp
+}

@@ -15,6 +15,7 @@ use crate::preview::Preview;
 use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
 use crate::tabs::{self, Slot, Tab, TabAction, TabInfo};
 use crate::textures::TextureCache;
+use crate::widgets::{menu_check, menu_item, menu_item_if, menu_row, Mark, MENU_W};
 use crate::{theme, widgets};
 use ukey_core::export::ExportLayout;
 
@@ -22,6 +23,8 @@ const SC_UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key:
 const SC_REDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 const SC_REDO2: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
 const SC_SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const SC_SAVE_AS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S);
+const SC_QUIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Q);
 const SC_OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SC_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const SC_RULERS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::R);
@@ -408,8 +411,15 @@ impl App {
         if ctx.input_mut(|i| i.consume_shortcut(&SC_UNDO)) {
             self.doc.undo();
         }
+        // Ctrl+Shift+S проверяется раньше Ctrl+S: иначе Shift будет проигнорирован
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_SAVE_AS)) {
+            self.save(true, After::Nothing);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_SAVE)) {
             self.save(false, After::Nothing);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_QUIT)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SC_OPEN)) {
             self.jobs.pick_open(self.doc.dir());
@@ -520,150 +530,141 @@ impl App {
             ui.add(egui::Image::new(egui::include_image!("../assets/app-icon-256.png")).fit_to_exact_size(egui::vec2(18.0, 18.0)));
             ui.add_space(4.0);
             ui.menu_button(tr("Файл"), |ui| {
-                if ui.button(tr("Новый   Ctrl+N")).clicked() {
+                ui.set_min_width(MENU_W);
+                if menu_item(ui, tr("Новый"), "Ctrl+N").clicked() {
                     self.add_tab(Document::default());
                 }
-                if ui.button(tr("Открыть…   Ctrl+O")).clicked() {
+                if menu_item(ui, tr("Открыть…"), "Ctrl+O").clicked() {
                     self.jobs.pick_open(self.doc.dir());
                 }
                 ui.add_enabled_ui(!self.settings.recent.is_empty(), |ui| {
-                    ui.menu_button(tr("Недавние файлы"), |ui| {
-                        let mut open = None;
-                        for p in &self.settings.recent {
-                            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
-                            let label = egui::RichText::new(format!("{name}   {dir}"));
-                            if ui.button(label).on_hover_text(p.display().to_string()).clicked() {
-                                open = Some(p.clone());
-                            }
-                        }
-                        ui.separator();
-                        if ui.button(tr("Очистить список")).clicked() {
-                            self.settings.recent.clear();
-                            self.settings.save();
-                        }
-                        if let Some(p) = open {
-                            self.open_path(p);
-                        }
-                    });
+                    ui.menu_button(tr("Недавние файлы"), |ui| self.recent_menu(ui));
                 });
-                if ui.button(tr("Сохранить   Ctrl+S")).clicked() {
-                    self.save(false, After::Nothing);
-                }
-                if ui.button(tr("Сохранить как…")).clicked() {
-                    self.save(true, After::Nothing);
-                }
-                if ui.button(tr("Закрыть вкладку   Ctrl+W")).clicked() {
+                if menu_item(ui, tr("Закрыть вкладку"), "Ctrl+W").clicked() {
                     self.close_tab(self.active);
                 }
                 ui.separator();
-                if ui.button(tr("Импорт спрайтов…")).clicked() {
+                if menu_item(ui, tr("Сохранить"), "Ctrl+S").clicked() {
+                    self.save(false, After::Nothing);
+                }
+                if menu_item(ui, tr("Сохранить как…"), "Ctrl+Shift+S").clicked() {
+                    self.save(true, After::Nothing);
+                }
+                ui.separator();
+                if menu_item(ui, tr("Импорт спрайтов…"), "").clicked() {
                     self.jobs.pick_import(self.doc.dir());
                 }
-                if ui.button(tr("Перезагрузить изображения")).on_hover_text(tr("После правки PNG во внешнем редакторе")).clicked()
+                if menu_item(ui, tr("Перезагрузить изображения"), "").on_hover_text(tr("После правки PNG во внешнем редакторе")).clicked()
                 {
                     self.textures.clear();
                 }
                 ui.separator();
-                if ui.button(tr("Экспорт…   Ctrl+E")).clicked() {
+                if menu_item(ui, tr("Экспорт…"), "Ctrl+E").clicked() {
                     self.open_export();
                 }
                 ui.separator();
-                if ui.button(tr("Выход")).clicked() {
+                if menu_item(ui, tr("Выход"), "Ctrl+Q").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
             ui.menu_button(tr("Правка"), |ui| {
-                if ui.add_enabled(self.doc.history.can_undo(), egui::Button::new(tr("Отменить   Ctrl+Z"))).clicked() {
+                ui.set_min_width(MENU_W);
+                if menu_item_if(ui, self.doc.history.can_undo(), tr("Отменить"), "Ctrl+Z").clicked() {
                     self.doc.undo();
                 }
-                if ui.add_enabled(self.doc.history.can_redo(), egui::Button::new(tr("Повторить   Ctrl+Shift+Z"))).clicked() {
+                if menu_item_if(ui, self.doc.history.can_redo(), tr("Повторить"), "Ctrl+Shift+Z").clicked() {
                     self.doc.redo();
                 }
                 ui.separator();
                 let has_keys = self.doc.state.is_some();
-                if ui.add_enabled(has_keys, egui::Button::new(tr("Копировать ключи   Ctrl+C"))).clicked() {
+                if menu_item_if(ui, has_keys, tr("Копировать ключи"), "Ctrl+C").clicked() {
                     let n = self.doc.copy_keys();
                     self.info(tf("Скопировано ключей: {}", &[&n]));
                 }
-                if ui.add_enabled(has_keys, egui::Button::new(tr("Вырезать ключи   Ctrl+X"))).clicked() && self.doc.copy_keys() > 0 {
+                if menu_item_if(ui, has_keys, tr("Вырезать ключи"), "Ctrl+X").clicked() && self.doc.copy_keys() > 0 {
                     self.doc.delete_keys();
                 }
-                if ui.add_enabled(has_keys && self.doc.has_key_clipboard(), egui::Button::new(tr("Вставить ключи на бегунок   Ctrl+V"))).clicked()
-                {
+                if menu_item_if(ui, has_keys && self.doc.has_key_clipboard(), tr("Вставить ключи на бегунок"), "Ctrl+V").clicked() {
                     self.doc.paste_keys();
                 }
                 ui.separator();
-                if ui.button(tr("Выделить все слои   Ctrl+A")).clicked() {
+                if menu_item(ui, tr("Выделить все слои"), "Ctrl+A").clicked() {
                     let all: Vec<_> = self.doc.project.rig.walk_tree().into_iter().map(|(p, _)| p).collect();
                     self.doc.select_only(None);
                     for id in all {
                         self.doc.select_click(id, false, true);
                     }
                 }
-                if ui.button(tr("Снять выделение   Esc")).on_hover_text(tr("Покажет настройки проекта и холста")).clicked()
+                if menu_item(ui, tr("Снять выделение"), "Esc").on_hover_text(tr("Покажет настройки проекта и холста")).clicked()
                 {
                     self.doc.select_only(None);
                     self.doc.key_selection.clear();
                 }
             });
             ui.menu_button(tr("Вид"), |ui| {
-                if ui.button(tr("Сбросить камеру")).clicked() {
+                ui.set_min_width(MENU_W);
+                if menu_row(ui, true, Mark::Space, tr("Сбросить камеру"), "").clicked() {
                     self.viewport.reset_camera();
                 }
-                ui.checkbox(&mut self.onion.enabled, "Onion skin   O");
-                ui.checkbox(&mut self.preview.open, tr("Предпросмотр   P"));
+                ui.separator();
+                menu_check(ui, &mut self.onion.enabled, "Onion skin", "O");
+                menu_check(ui, &mut self.preview.open, tr("Предпросмотр"), "P");
                 ui.separator();
                 let s = &mut self.viewport.settings;
-                ui.checkbox(&mut s.rulers, tr("Линейки   Ctrl+R"));
-                ui.checkbox(&mut s.guides, tr("Направляющие   Ctrl+;"));
-                ui.checkbox(&mut s.lock_guides, tr("Закрепить направляющие"));
-                ui.checkbox(&mut s.snap, tr("Привязка   Ctrl+Shift+;"))
+                menu_check(ui, &mut s.rulers, tr("Линейки"), "Ctrl+R");
+                menu_check(ui, &mut s.guides, tr("Направляющие"), "Ctrl+;");
+                menu_check(ui, &mut s.lock_guides, tr("Закрепить направляющие"), "");
+                menu_check(ui, &mut s.snap, tr("Привязка"), "Ctrl+Shift+;")
                     .on_hover_text(tr("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки"));
-                if ui.button(tr("Удалить все направляющие")).clicked() {
+                ui.separator();
+                if menu_row(ui, true, Mark::Space, tr("Удалить все направляющие"), "").clicked() {
                     self.doc.project.guides = Default::default();
                     self.doc.touch();
                 }
             });
             ui.menu_button(tr("Настройки"), |ui| {
+                ui.set_min_width(MENU_W);
                 ui.menu_button(tr("Масштаб интерфейса"), |ui| {
+                    ui.set_min_width(MENU_W * 0.7);
                     let cur = ui.ctx().zoom_factor();
                     for s in UI_SCALES {
-                        if ui.radio((cur - s).abs() < 0.01, format!("{:.0}%", s * 100.0)).clicked() {
+                        let hint = if s == 1.0 { "Ctrl+0" } else { "" };
+                        if menu_row(ui, true, Mark::Radio((cur - s).abs() < 0.01), &format!("{:.0} %", s * 100.0), hint).clicked() {
                             ui.ctx().set_zoom_factor(s);
-                            ui.close();
                         }
                     }
                     ui.separator();
-                    ui.label(egui::RichText::new("Ctrl+= / Ctrl+− / Ctrl+0").color(theme::p().text_weak));
+                    // egui сам обрабатывает эти сочетания; здесь — подсказка
+                    menu_row(ui, false, Mark::Space, tr("Крупнее"), "Ctrl+=");
+                    menu_row(ui, false, Mark::Space, tr("Мельче"), "Ctrl+−");
                 });
                 ui.menu_button(tr("Тема"), |ui| {
+                    ui.set_min_width(MENU_W * 0.7);
                     for (kind, name) in [(ThemeKind::Dark, tr("Тёмная")), (ThemeKind::Light, tr("Светлая"))] {
-                        if ui.radio(self.settings.theme == kind, name).clicked() {
+                        if menu_row(ui, true, Mark::Radio(self.settings.theme == kind), name, "").clicked() {
                             self.settings.theme = kind;
                             self.settings.save();
                             theme::apply(ui.ctx(), kind == ThemeKind::Light);
-                            ui.close();
                         }
                     }
                 });
                 // названия языков не переводятся: каждый ищет свой
                 ui.menu_button("Язык / Language", |ui| {
+                    ui.set_min_width(MENU_W * 0.7);
                     for (lang, name) in [(Lang::Ru, "Русский"), (Lang::En, "English")] {
-                        if ui.radio(self.settings.language == lang, name).clicked() {
+                        if menu_row(ui, true, Mark::Radio(self.settings.language == lang), name, "").clicked() {
                             self.settings.language = lang;
                             self.settings.save();
                             crate::i18n::set(lang);
-                            ui.close();
                         }
                     }
                 });
             });
 
             ui.menu_button(tr("Справка"), |ui| {
-                if ui.button(tr("О программе…")).clicked() {
+                ui.set_min_width(MENU_W);
+                if menu_item(ui, tr("О программе…"), "").clicked() {
                     self.about.open = true;
-                    ui.close();
                 }
             });
 
@@ -677,6 +678,32 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Подменю «Недавние файлы»: имя слева, папка справа.
+    fn recent_menu(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(MENU_W * 1.4);
+        let mut open = None;
+        for p in &self.settings.recent {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            // длинную папку сокращаем с начала: важнее её конец
+            let dir = match dir.char_indices().rev().nth(39) {
+                Some((i, _)) => format!("…{}", &dir[i..]),
+                None => dir,
+            };
+            if menu_item(ui, &name, &dir).on_hover_text(p.display().to_string()).clicked() {
+                open = Some(p.clone());
+            }
+        }
+        ui.separator();
+        if menu_item(ui, tr("Очистить список"), "").clicked() {
+            self.settings.recent.clear();
+            self.settings.save();
+        }
+        if let Some(p) = open {
+            self.open_path(p);
+        }
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
