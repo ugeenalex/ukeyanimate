@@ -25,6 +25,8 @@ pub struct Settings {
     pub language: Lang,
     /// Недавние проекты, последний открытый — первым.
     pub recent: Vec<PathBuf>,
+    /// Под Wayland открывать окно через XWayland, чтобы работало перо планшета (после перезапуска).
+    pub tablet_x11: bool,
 }
 
 /// Сколько недавних файлов помнить.
@@ -32,7 +34,7 @@ pub const RECENT_MAX: usize = 10;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { ui_scale: 1.0, theme: ThemeKind::Dark, language: Lang::from_env(), recent: Vec::new() }
+        Self { ui_scale: 1.0, theme: ThemeKind::Dark, language: Lang::from_env(), recent: Vec::new(), tablet_x11: true }
     }
 }
 

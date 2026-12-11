@@ -303,4 +303,7 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Мельче", "Smaller"),
     ("Копировать", "Copy"),
     ("Вставить на кадр {}", "Paste at frame {}"),
+    ("Графический планшет (XWayland)", "Graphics tablet (XWayland)"),
+    ("Под Wayland перо работает только через XWayland. Изменение вступит в силу после перезапуска", "Under Wayland the pen works only through XWayland. Takes effect after a restart"),
+    ("Режим планшета изменится после перезапуска", "Tablet mode changes after a restart"),
 ];

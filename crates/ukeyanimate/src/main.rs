@@ -11,6 +11,11 @@ mod jobs;
 mod panels;
 mod preview;
 mod settings;
+#[cfg(target_os = "linux")]
+mod tablet;
+#[cfg(not(target_os = "linux"))]
+#[path = "tablet_stub.rs"]
+mod tablet;
 mod tabs;
 mod textures;
 mod theme;
@@ -19,8 +24,40 @@ mod widgets;
 
 pub const APP_ID: &str = "io.github.ugeenalex.ukeyanimate";
 
+/// Под Wayland окно открывается через XWayland, если включено в настройках: winit 0.30 не понимает
+/// протокол планшетов Wayland (`zwp_tablet_v2`), и перо в окне не работает совсем — даже рамку
+/// окна (её под GNOME рисует сам winit) не перетащить. Под XWayland перо приходит обычным
+/// указателем, а рамку рисует композитор. `UKEYANIMATE_BACKEND=wayland|x11` перекрывает настройку.
+#[cfg(target_os = "linux")]
+fn window_backend(prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
+    use winit::platform::wayland::EventLoopBuilderExtWayland as _;
+    use winit::platform::x11::EventLoopBuilderExtX11 as _;
+    let has_x11 = std::env::var_os("DISPLAY").is_some();
+    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    match std::env::var("UKEYANIMATE_BACKEND").ok().as_deref() {
+        Some("wayland") => Some(Box::new(|b| {
+            b.with_wayland();
+        })),
+        Some("x11") => Some(Box::new(|b| {
+            b.with_x11();
+        })),
+        _ if prefer_x11 && has_x11 && has_wayland => Some(Box::new(|b| {
+            b.with_x11();
+        })),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn window_backend(_prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
+    None
+}
+
 fn main() -> eframe::Result {
+    // бэкенд окна выбирается до его создания, поэтому настройки читаются здесь
+    let tablet_x11 = settings::Settings::load().tablet_x11;
     let options = eframe::NativeOptions {
+        event_loop_builder: window_backend(tablet_x11),
         viewport: egui::ViewportBuilder::default()
             .with_title("UKeyAnimate")
             .with_app_id(APP_ID)

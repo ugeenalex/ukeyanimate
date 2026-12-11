@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "ukey-core"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "anyhow",
  "glam",
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "ukeyanimate"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2640,11 +2640,14 @@ dependencies = [
  "egui_extras",
  "glam",
  "image",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "ukey-core",
  "ureq",
+ "winit",
+ "x11rb",
 ]
 
 [[package]]

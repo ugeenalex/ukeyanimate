@@ -79,6 +79,8 @@ pub struct Viewport {
     grad_drag: Option<(PartId, bool)>,
     /// Перетаскиваемая точка изгиба.
     bend_drag: Option<BendDrag>,
+    /// Ведёт перо планшета: системный курсор под XWayland сдвинут, рисуем свой.
+    pub pen: bool,
     pub settings: ViewSettings,
     /// CPU-текстуры эффектов (тени, размытие) по части; пересчитываются, только когда меняется вход.
     fx_cache: HashMap<FxKey, FxTex>,
@@ -93,6 +95,7 @@ impl Default for Viewport {
             guide_drag: None,
             grad_drag: None,
             bend_drag: None,
+            pen: false,
             settings: ViewSettings::default(),
             fx_cache: HashMap::new(),
         }
@@ -437,6 +440,10 @@ impl Viewport {
             self.reset_camera();
         }
 
+        if let Some(p) = resp.hover_pos().filter(|_| self.pen) {
+            ui.ctx().set_cursor_icon(CursorIcon::None);
+            pen_cursor(&painter, p);
+        }
         let zoom = format!("{:.0}", self.zoom * 100.0);
         let hint = if doc.bend_editing().is_some() {
             tf("{}%   точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово", &[&zoom])
@@ -983,5 +990,17 @@ fn draw_items(
     // контуры поверх всего поддерева, если оно последнее в списке
     for d in fx_draws.layers.iter().filter(|d| d.index == items.len()) {
         tex_quad(d);
+    }
+}
+
+/// Курсор пера: перекрестие ровно в точке ввода, чёрная линия на белой подложке.
+fn pen_cursor(painter: &egui::Painter, p: Pos2) {
+    let (halo, ink) = (Stroke::new(3.0, Color32::WHITE), Stroke::new(1.0, Color32::BLACK));
+    let (gap, len) = (3.0, 9.0);
+    let arms = [egui::vec2(1.0, 0.0), egui::vec2(-1.0, 0.0), egui::vec2(0.0, 1.0), egui::vec2(0.0, -1.0)].map(|d| [p + d * gap, p + d * len]);
+    for stroke in [halo, ink] {
+        for arm in arms {
+            painter.line_segment(arm, stroke);
+        }
     }
 }

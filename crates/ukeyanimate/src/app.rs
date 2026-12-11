@@ -72,6 +72,8 @@ pub struct App {
     seen_revision: u64,
     last_title: String,
     about: About,
+    /// Перо планшета: под XWayland курсор пера во вьюпорте рисуется свой.
+    tablet: crate::tablet::Tablet,
 }
 
 impl App {
@@ -103,6 +105,7 @@ impl App {
             seen_revision: 0,
             last_title: String::new(),
             about: About::new(&cc.egui_ctx),
+            tablet: crate::tablet::Tablet::start(cc),
         };
         for p in open {
             app.open_path(p);
@@ -659,6 +662,13 @@ impl App {
                         }
                     }
                 });
+                ui.separator();
+                let r = menu_check(ui, &mut self.settings.tablet_x11, tr("Графический планшет (XWayland)"), "")
+                    .on_hover_text(tr("Под Wayland перо работает только через XWayland. Изменение вступит в силу после перезапуска"));
+                if r.changed() {
+                    self.settings.save();
+                    self.info(tr("Режим планшета изменится после перезапуска"));
+                }
             });
 
             ui.menu_button(tr("Справка"), |ui| {
@@ -804,6 +814,7 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
+            self.viewport.pen = self.tablet.pen_active();
             self.viewport.ui(ui, &mut self.doc, &mut self.textures, &self.onion);
         });
 

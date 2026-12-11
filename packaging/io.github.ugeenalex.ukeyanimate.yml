@@ -8,7 +8,8 @@ command: ukeyanimate
 finish-args:
   - --share=ipc
   - --socket=wayland
-  - --socket=fallback-x11
+  # не fallback-x11: с ним при Wayland песочница не получает X11, и XWayland для пера недоступен
+  - --socket=x11
   - --device=dri
   # проект хранит относительные пути к PNG и читает их напрямую с диска
   - --filesystem=home
