@@ -76,7 +76,10 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Градиентная прозрачность", "Gradient fade"),
     ("Пикселизация", "Pixelate"),
     ("Контур", "Outline"),
-    ("Сетка — от угла холста, общая для всех слоёв; анимируется ключами в состояниях", "The grid starts at the canvas corner and is shared by all layers; animate it with keys in states"),
+    (
+        "Сетка — от угла холста, общая для всех слоёв; анимируется ключами в состояниях",
+        "The grid starts at the canvas corner and is shared by all layers; animate it with keys in states",
+    ),
     ("Размер пикселя", "Pixel size"),
     ("Обводка по силуэту слоя вместе с содержимым", "Stroke around the layer's silhouette, contents included"),
     ("Толщина", "Width"),
@@ -85,7 +88,10 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Посередине", "Center"),
     ("Внутри", "Inside"),
     ("входят в силуэт", "are included"),
-    ("Выключите, чтобы обвести только сам слой. У папки контур всегда по содержимому", "Turn off to outline this layer only. A folder is always outlined by its contents"),
+    (
+        "Выключите, чтобы обвести только сам слой. У папки контур всегда по содержимому",
+        "Turn off to outline this layer only. A folder is always outlined by its contents",
+    ),
     ("Тень", "Drop shadow"),
     ("Выберите слой или папку, чтобы настроить эффекты", "Select a layer or folder to set up effects"),
     ("Эффекты: {}", "Effects: {}"),
@@ -188,7 +194,10 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Эффекты", "Effects"),
     ("Цвет тона", "Tint color"),
     ("Без эффектов", "No effects"),
-    ("Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне", "Edits set an effect key on the current frame. Effects are turned on in the base"),
+    (
+        "Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне",
+        "Edits set an effect key on the current frame. Effects are turned on in the base",
+    ),
     // слои, состояния
     ("Показать/скрыть все", "Show/hide all"),
     ("Закрепить/открепить все", "Lock/unlock all"),
@@ -239,8 +248,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Ключ: кадр {}", "Key: frame {}"),
     // вьюпорт, предпросмотр
     (
-        "{}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки",
-        "{}%   box — move · handles — scale (Shift — proportional) · outside corners — rotate · dot — pivot · drag from ruler — guide · Alt — no snapping",
+        "рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки",
+        "box — move · handles — scale (Shift — proportional) · outside corners — rotate · dot — pivot · drag from ruler — guide · Alt — no snapping",
     ),
     ("холст {}×{}{}", "canvas {}×{}{}"),
     (" (экспорт по содержимому)", " (export trimmed to content)"),
@@ -272,11 +281,17 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Расставлять точки изгиба во вьюпорте", "Place bend points in the viewport"),
     ("{} из {}", "{} of {}"),
     ("Очистить", "Clear"),
-    ("Точки ставятся от основания к кончику (плечо, локоть, кисть). Сгибать — в состоянии: тяните точки во вьюпорте", "Place points from the base to the tip (shoulder, elbow, wrist). Bend in a state by dragging the points in the viewport"),
+    (
+        "Точки ставятся от основания к кончику (плечо, локоть, кисть). Сгибать — в состоянии: тяните точки во вьюпорте",
+        "Place points from the base to the tip (shoulder, elbow, wrist). Bend in a state by dragging the points in the viewport",
+    ),
     ("Сгиб {}", "Bend {}"),
     ("Выпрямить", "Straighten"),
     ("Сгиб записывается в ключ слоя на текущем кадре вместе с позой", "The bend is saved in the layer key on the current frame together with the pose"),
-    ("{}%   точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово", "{}%   bend points: click — add (base to tip) · drag — move · right-click — delete · Esc — done"),
+    (
+        "точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово",
+        "bend points: click — add (base to tip) · drag — move · right-click — delete · Esc — done",
+    ),
     ("Маска", "Mask"),
     ("Не удалось открыть картинку маски", "Could not open the mask image"),
     ("Недавние файлы", "Recent files"),
@@ -304,6 +319,14 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Копировать", "Copy"),
     ("Вставить на кадр {}", "Paste at frame {}"),
     ("Графический планшет (XWayland)", "Graphics tablet (XWayland)"),
-    ("Под Wayland перо работает только через XWayland. Изменение вступит в силу после перезапуска", "Under Wayland the pen works only through XWayland. Takes effect after a restart"),
+    (
+        "Под Wayland перо работает только через XWayland. Изменение вступит в силу после перезапуска",
+        "Under Wayland the pen works only through XWayland. Takes effect after a restart",
+    ),
     ("Режим планшета изменится после перезапуска", "Tablet mode changes after a restart"),
+    ("Приблизить", "Zoom in"),
+    ("Отдалить", "Zoom out"),
+    ("Вписать холст", "Fit canvas"),
+    ("Вписать холст (Ctrl+0)", "Fit canvas (Ctrl+0)"),
+    ("Масштаб холста", "Canvas zoom"),
 ];

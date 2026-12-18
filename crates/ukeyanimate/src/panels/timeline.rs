@@ -756,10 +756,10 @@ impl Timeline {
     }
 }
 
-use crate::widgets::{menu_row, Mark};
+use crate::widgets::menu::{self, Mark};
 
 fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(PartId, u32)>) {
-    ui.set_min_width(crate::widgets::MENU_W * 0.8);
+    ui.set_min_width(crate::widgets::menu::MENU_W * 0.8);
     let n = doc.key_selection.len();
     if menu_key.is_some() {
         ui.label(if n > 1 { tf("Ключей: {}", &[&n]) } else { tf("Ключ: кадр {}", &[&(menu_key.map_or(0, |k| k.1) + 1)]) });
@@ -769,7 +769,7 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
         let easings: Vec<Option<Easing>> = doc.key_selection.iter().map(|(p, f)| st.tracks.get(*p).and_then(|t| t.easing_at(*f))).collect();
         let current = easings.first().copied().flatten().filter(|e| easings.iter().all(|x| *x == Some(*e)));
         for e in Easing::ALL {
-            if menu_row(ui, true, Mark::Radio(current == Some(e)), e.label(), "").clicked() {
+            if menu::row(ui, true, Mark::Radio(current == Some(e)), e.label(), "").clicked() {
                 doc.checkpoint();
                 let keys: Vec<(PartId, u32)> = doc.key_selection.iter().copied().collect();
                 for (p, f) in keys {
@@ -779,16 +779,16 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
             }
         }
         ui.separator();
-        if menu_row(ui, true, Mark::Space, tr("Копировать"), "Ctrl+C").clicked() {
+        if menu::row(ui, true, Mark::Space, tr("Копировать"), "Ctrl+C").clicked() {
             doc.copy_keys();
             ui.close();
         }
     }
-    if menu_row(ui, doc.has_key_clipboard(), Mark::Space, &tf("Вставить на кадр {}", &[&(doc.frame + 1)]), "Ctrl+V").clicked() {
+    if menu::row(ui, doc.has_key_clipboard(), Mark::Space, &tf("Вставить на кадр {}", &[&(doc.frame + 1)]), "Ctrl+V").clicked() {
         doc.paste_keys();
         ui.close();
     }
-    if menu_key.is_some() && menu_row(ui, true, Mark::Space, tr("Удалить"), "Del").clicked() {
+    if menu_key.is_some() && menu::row(ui, true, Mark::Space, tr("Удалить"), "Del").clicked() {
         doc.delete_keys();
         ui.close();
     }

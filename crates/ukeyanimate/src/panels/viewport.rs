@@ -81,6 +81,10 @@ pub struct Viewport {
     bend_drag: Option<BendDrag>,
     /// Ведёт перо планшета: системный курсор под XWayland сдвинут, рисуем свой.
     pub pen: bool,
+    /// Вписать холст в вьюпорт на следующем кадре (нужен размер вьюпорта).
+    pub fit: bool,
+    /// Мировые координаты курсора над вьюпортом (для строки состояния).
+    pub cursor: Option<Vec2>,
     pub settings: ViewSettings,
     /// CPU-текстуры эффектов (тени, размытие) по части; пересчитываются, только когда меняется вход.
     fx_cache: HashMap<FxKey, FxTex>,
@@ -96,6 +100,8 @@ impl Default for Viewport {
             grad_drag: None,
             bend_drag: None,
             pen: false,
+            fit: false,
+            cursor: None,
             settings: ViewSettings::default(),
             fx_cache: HashMap::new(),
         }
@@ -228,10 +234,20 @@ fn cursor_for(g: Grab) -> CursorIcon {
 }
 
 impl Viewport {
-    pub fn reset_camera(&mut self) {
-        let d = Self::default();
-        self.pan = d.pan;
-        self.zoom = d.zoom;
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Масштаб холста относительно центра вьюпорта.
+    pub fn zoom_by(&mut self, k: f32) {
+        let old = self.zoom;
+        self.zoom = (self.zoom * k).clamp(0.05, 32.0);
+        self.pan *= self.zoom / old;
+    }
+
+    /// Масштаб 100 % (центр вьюпорта остаётся на месте).
+    pub fn zoom_100(&mut self) {
+        self.zoom_by(1.0 / self.zoom);
     }
 
     fn view(&self, rect: Rect) -> Affine2 {
@@ -356,7 +372,15 @@ impl Viewport {
         painter.rect_filled(rect, 0.0, crate::theme::p().viewport);
 
         self.handle_camera(ui, &resp, rect);
+        if std::mem::take(&mut self.fit) {
+            // холст целиком с полями 10 % по меньшей стороне
+            let c = &doc.project.canvas;
+            let size = c.size();
+            self.zoom = ((rect.width() / size.x).min(rect.height() / size.y) * 0.9).clamp(0.05, 32.0);
+            self.pan = -(c.world_min() + size * 0.5) * self.zoom;
+        }
         let view = self.view(rect);
+        self.cursor = resp.hover_pos().map(|p| view.inverse().transform_point2(Vec2::new(p.x, p.y)));
         draw_canvas(&painter, doc, view);
 
         let ctx = ui.ctx().clone();
@@ -433,22 +457,22 @@ impl Viewport {
             guides::draw_rulers(&painter, rect, view, self.zoom, resp.hover_pos());
         }
 
-        // кнопка сброса камеры в углу вьюпорта
+        // кнопка «Вписать холст» в углу вьюпорта
         let btn = Rect::from_min_size(rect.right_top() + egui::vec2(-34.0, guides::RULER + 6.0), egui::vec2(28.0, 26.0));
-        let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text(tr("Сбросить камеру"));
+        let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text(tr("Вписать холст (Ctrl+0)"));
         if home.clicked() {
-            self.reset_camera();
+            self.fit = true;
         }
 
         if let Some(p) = resp.hover_pos().filter(|_| self.pen) {
             ui.ctx().set_cursor_icon(CursorIcon::None);
             pen_cursor(&painter, p);
         }
-        let zoom = format!("{:.0}", self.zoom * 100.0);
+        // масштаб — в строке состояния
         let hint = if doc.bend_editing().is_some() {
-            tf("{}%   точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово", &[&zoom])
+            tr("точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово")
         } else {
-            tf("{}%   рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки", &[&zoom])
+            tr("рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки")
         };
         painter.text(
             rect.left_bottom() + egui::vec2(guides::RULER + 8.0, -8.0),
