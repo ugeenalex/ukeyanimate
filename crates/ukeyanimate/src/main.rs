@@ -1,6 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod about;
 mod align;
 mod app;
 mod document;
@@ -11,11 +10,6 @@ mod jobs;
 mod panels;
 mod preview;
 mod settings;
-#[cfg(target_os = "linux")]
-mod tablet;
-#[cfg(not(target_os = "linux"))]
-#[path = "tablet_stub.rs"]
-mod tablet;
 mod tabs;
 mod textures;
 mod theme;
@@ -30,21 +24,16 @@ pub const APP_ID: &str = "io.github.ugeenalex.ukeyanimate";
 /// указателем, а рамку рисует композитор. `UKEYANIMATE_BACKEND=wayland|x11` перекрывает настройку.
 #[cfg(target_os = "linux")]
 fn window_backend(prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
+    use uare_ui::pen::Backend;
     use winit::platform::wayland::EventLoopBuilderExtWayland as _;
     use winit::platform::x11::EventLoopBuilderExtX11 as _;
-    let has_x11 = std::env::var_os("DISPLAY").is_some();
-    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    match std::env::var("UKEYANIMATE_BACKEND").ok().as_deref() {
-        Some("wayland") => Some(Box::new(|b| {
+    match uare_ui::pen::backend("UKEYANIMATE_BACKEND", prefer_x11)? {
+        Backend::X11 => Some(Box::new(|b| {
+            b.with_x11();
+        })),
+        Backend::Wayland => Some(Box::new(|b| {
             b.with_wayland();
         })),
-        Some("x11") => Some(Box::new(|b| {
-            b.with_x11();
-        })),
-        _ if prefer_x11 && has_x11 && has_wayland => Some(Box::new(|b| {
-            b.with_x11();
-        })),
-        _ => None,
     }
 }
 

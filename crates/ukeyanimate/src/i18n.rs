@@ -29,6 +29,11 @@ static LANG: AtomicU8 = AtomicU8::new(0);
 
 pub fn set(lang: Lang) {
     LANG.store(lang as u8, Ordering::Relaxed);
+    // строки общего крейта (вкладки, «О программе») — на том же языке
+    uare_ui::i18n::set_lang(match lang {
+        Lang::Ru => uare_ui::i18n::Lang::Ru,
+        Lang::En => uare_ui::i18n::Lang::En,
+    });
 }
 
 pub fn lang() -> Lang {

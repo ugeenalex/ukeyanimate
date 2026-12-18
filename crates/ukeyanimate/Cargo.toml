@@ -18,13 +18,9 @@ image.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-uare-ui = { git = "https://github.com/ugeenalex/uare-ui", rev = "8de4ba281f50360654d7cebb8b73d23867f9641e" }
+uare-ui = { git = "https://github.com/ugeenalex/uare-ui", rev = "534604b6b5921899cdecfcc45f6f8e84413610b0" }
 rfd = "0.18"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 
-# Перо планшета под Wayland: окно через XWayland (трейты платформы winit) и
-# распознавание пера по XInput2. Все крейты уже есть в Cargo.lock через eframe.
+# Перо планшета под Wayland: окно через XWayland (трейты платформы winit); само перо — в uare-ui.
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false }
-x11rb = { version = "0.13", default-features = false, features = ["xinput"] }
-raw-window-handle = "0.6"

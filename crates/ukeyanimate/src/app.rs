@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use egui::Key;
 
-use crate::about::About;
 use crate::document::Document;
 use crate::i18n::{t_err, tf, tr};
 use crate::icons;
@@ -16,7 +15,11 @@ use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
 use crate::tabs::{self, Slot, Tab, TabAction, TabInfo};
 use crate::textures::TextureCache;
 use crate::widgets::menu::{self, Mark, MENU_W};
+use uare_ui::about::{About, AppInfo};
 use uare_ui::shortcuts::{self as sc, Shortcut};
+
+/// Что показывает «О программе»; `version.json` публикует CI рядом с Flatpak-репозиторием.
+const ABOUT: AppInfo = AppInfo { name: "UKeyAnimate", version: env!("CARGO_PKG_VERSION"), version_url: "https://ugeenalex.github.io/ukeyanimate/version.json" };
 
 /// Шаг масштаба холста с клавиатуры и из меню.
 const ZOOM_STEP: f32 = 1.25;
@@ -60,7 +63,7 @@ pub struct App {
     last_title: String,
     about: About,
     /// Перо планшета: под XWayland курсор пера во вьюпорте рисуется свой.
-    tablet: crate::tablet::Tablet,
+    tablet: uare_ui::tablet::Tablet,
 }
 
 impl App {
@@ -91,8 +94,8 @@ impl App {
             allow_close: false,
             seen_revision: 0,
             last_title: String::new(),
-            about: About::new(&cc.egui_ctx),
-            tablet: crate::tablet::Tablet::start(cc),
+            about: About::new(&cc.egui_ctx, ABOUT),
+            tablet: uare_ui::tablet::Tablet::start(cc),
         };
         for p in open {
             app.open_path(p);
@@ -187,7 +190,7 @@ impl App {
     }
 
     fn tab_infos(&self) -> Vec<TabInfo> {
-        self.tabs.iter().map(|s| TabInfo::of(s.parked.as_ref().map_or(&self.doc, |t| &t.doc))).collect()
+        self.tabs.iter().map(|s| tabs::info(s.parked.as_ref().map_or(&self.doc, |t| &t.doc))).collect()
     }
 
     // ---------- файлы ----------
@@ -849,7 +852,7 @@ impl eframe::App for App {
         self.preview.ui(&ctx, &self.doc, &mut self.textures);
         self.confirm_dialog(&ctx);
         self.export_window(&ctx);
-        self.about.window(&ctx);
+        self.about.window(&ctx, egui::include_image!("../assets/app-icon-256.png"));
         if let Some(v) = self.about.take_announcement() {
             self.info(tf("Доступна версия {}", &[&v]));
         }

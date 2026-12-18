@@ -466,7 +466,7 @@ impl Viewport {
 
         if let Some(p) = resp.hover_pos().filter(|_| self.pen) {
             ui.ctx().set_cursor_icon(CursorIcon::None);
-            pen_cursor(&painter, p);
+            uare_ui::pen::paint_cursor(&painter, p, true);
         }
         // масштаб — в строке состояния
         let hint = if doc.bend_editing().is_some() {
@@ -673,22 +673,17 @@ impl Viewport {
         true
     }
 
+    /// Колесо — масштаб вокруг курсора, зажатое колесо или пробел + ЛКМ — рука (общее с UDrawThis).
     fn handle_camera(&mut self, ui: &egui::Ui, resp: &egui::Response, rect: Rect) {
-        let space = ui.input(|i| i.key_down(egui::Key::Space));
-        if resp.dragged_by(egui::PointerButton::Middle) || (space && resp.dragged_by(egui::PointerButton::Primary)) {
-            self.pan += to_glam(resp.drag_delta());
-        }
-        if resp.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 {
-                let old = self.zoom;
-                self.zoom = (self.zoom * (scroll * 0.0015).exp()).clamp(0.05, 32.0);
-                // зум относительно курсора
-                if let Some(p) = resp.hover_pos() {
-                    let c = to_glam(rect.center().to_vec2());
-                    let cursor = to_glam(p.to_vec2()) - c;
-                    self.pan = cursor - (cursor - self.pan) * (self.zoom / old);
-                }
+        let space = !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space));
+        let cam = uare_ui::camera::input(resp, space);
+        self.pan += to_glam(cam.pan);
+        if (cam.zoom - 1.0).abs() > f32::EPSILON {
+            let old = self.zoom;
+            self.zoom = (self.zoom * cam.zoom).clamp(0.05, 32.0);
+            if let Some(p) = cam.anchor {
+                let cursor = to_glam(p.to_vec2()) - to_glam(rect.center().to_vec2());
+                self.pan = cursor - (cursor - self.pan) * (self.zoom / old);
             }
         }
     }
@@ -1014,17 +1009,5 @@ fn draw_items(
     // контуры поверх всего поддерева, если оно последнее в списке
     for d in fx_draws.layers.iter().filter(|d| d.index == items.len()) {
         tex_quad(d);
-    }
-}
-
-/// Курсор пера: перекрестие ровно в точке ввода, чёрная линия на белой подложке.
-fn pen_cursor(painter: &egui::Painter, p: Pos2) {
-    let (halo, ink) = (Stroke::new(3.0, Color32::WHITE), Stroke::new(1.0, Color32::BLACK));
-    let (gap, len) = (3.0, 9.0);
-    let arms = [egui::vec2(1.0, 0.0), egui::vec2(-1.0, 0.0), egui::vec2(0.0, 1.0), egui::vec2(0.0, -1.0)].map(|d| [p + d * gap, p + d * len]);
-    for stroke in [halo, ink] {
-        for arm in arms {
-            painter.line_segment(arm, stroke);
-        }
     }
 }
