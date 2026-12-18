@@ -18,7 +18,7 @@ image.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-uare-ui = { path = "../../../uare-ui" }
+uare-ui = { git = "https://github.com/ugeenalex/uare-ui", rev = "8de4ba281f50360654d7cebb8b73d23867f9641e" }
 rfd = "0.18"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
