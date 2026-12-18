@@ -53,6 +53,19 @@ fn window_backend(_prefer_x11: bool) -> Option<eframe::EventLoopBuilderHook> {
     None
 }
 
+/// Рендер wgpu: Vulkan, а без него — OpenGL (оба бэкенда включены по умолчанию; вручную —
+/// `WGPU_BACKEND=vulkan|gl`). Видеокарта — встроенная: 2D-редактору её хватает, а дискретная
+/// (особенно NVIDIA под Wayland) чаще капризничает и тратит батарею; `WGPU_POWER_PREF=high` — дискретная.
+/// Вывод с vsync (воспроизведение анимации перерисовывает каждый кадр), но с одним кадром
+/// в очереди вместо двух — меньше отставание от мыши и пера.
+fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    // дескриптор дисплея eframe подставит сам
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.power_preference = eframe::wgpu::PowerPreference::from_env().unwrap_or(eframe::wgpu::PowerPreference::LowPower);
+    WgpuConfiguration { surface: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY, wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
+}
+
 fn main() -> eframe::Result {
     // бэкенд окна выбирается до его создания, поэтому настройки читаются здесь
     let tablet_x11 = settings::Settings::load().tablet_x11;
@@ -64,6 +77,7 @@ fn main() -> eframe::Result {
             .with_inner_size([1400.0, 860.0])
             .with_min_inner_size([900.0, 560.0])
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon-256.png")).unwrap_or_default()),
+        wgpu_options: wgpu_options(),
         ..Default::default()
     };
     // все файлы из командной строки открываются во вкладках
