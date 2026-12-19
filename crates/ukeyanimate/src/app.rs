@@ -17,9 +17,24 @@ use crate::textures::TextureCache;
 use crate::widgets::menu::{self, Mark, MENU_W};
 use uare_ui::about::{About, AppInfo};
 use uare_ui::shortcuts::{self as sc, Shortcut};
+use uare_ui::start::{Group, Preset, StartAction, StartScreen, StartView};
 
 /// Что показывает «О программе»; `version.json` публикует CI рядом с Flatpak-репозиторием.
 const ABOUT: AppInfo = AppInfo { name: "UKeyAnimate", version: env!("CARGO_PKG_VERSION"), version_url: "https://ugeenalex.github.io/ukeyanimate/version.json" };
+
+/// Свои пресеты UKeyAnimate на стартовом экране — перед общими.
+const START_GROUPS: &[Group] = &[Group {
+    ru: "Игры",
+    en: "Games",
+    presets: &[
+        Preset { ru: "Тайл", en: "Tile", width: 64, height: 64 },
+        Preset { ru: "Спрайт", en: "Sprite", width: 128, height: 128 },
+        Preset { ru: "Персонаж", en: "Character", width: 256, height: 256 },
+        Preset { ru: "Высокий", en: "Tall", width: 256, height: 512 },
+        Preset { ru: "Крупный спрайт", en: "Large sprite", width: 512, height: 512 },
+        Preset { ru: "Босс", en: "Boss", width: 1024, height: 1024 },
+    ],
+}];
 
 /// Шаг масштаба холста с клавиатуры и из меню.
 const ZOOM_STEP: f32 = 1.25;
@@ -64,6 +79,11 @@ pub struct App {
     about: About,
     /// Перо планшета: под XWayland курсор пера во вьюпорте рисуется свой.
     tablet: uare_ui::tablet::Tablet,
+    /// Стартовый экран: размер нового файла и недавние файлы. `None` — работа с вкладками.
+    start: Option<StartScreen>,
+    /// Единственная вкладка — заглушка под стартовым экраном (запуск или закрыта последняя);
+    /// её заменит первый созданный или открытый файл.
+    blank: bool,
 }
 
 impl App {
@@ -96,11 +116,61 @@ impl App {
             last_title: String::new(),
             about: About::new(&cc.egui_ctx, ABOUT),
             tablet: uare_ui::tablet::Tablet::start(cc),
+            start: None,
+            blank: false,
         };
+        if open.is_empty() {
+            app.blank = true;
+            app.open_start();
+        }
         for p in open {
             app.open_path(p);
         }
         app
+    }
+
+    // ---------- стартовый экран ----------
+
+    fn open_start(&mut self) {
+        let [w, h] = self.settings.new_size;
+        self.start = Some(StartScreen::new(w, h));
+    }
+
+    /// Есть ли настоящие вкладки, к которым можно вернуться со стартового экрана.
+    fn has_work(&self) -> bool {
+        !self.blank
+    }
+
+    fn start_screen(&mut self, ui: &mut egui::Ui) {
+        let Some(start) = self.start.as_mut() else { return };
+        let view = StartView {
+            app_name: "UKeyAnimate",
+            icon: egui::include_image!("../assets/app-icon-256.png"),
+            groups: START_GROUPS,
+            recent: &self.settings.recent,
+            can_close: !self.blank,
+        };
+        let Some(action) = start.show(ui, &view) else { return };
+        match action {
+            StartAction::Create { width, height } => {
+                let mut doc = Document::default();
+                // начало координат — центр низа холста, как у холста по умолчанию (ноги персонажа)
+                doc.project.canvas = ukey_core::project::Canvas { width, height, origin: glam::Vec2::new(width as f32 * 0.5, height as f32 * 0.875) };
+                self.add_tab(doc);
+                self.viewport.fit = true;
+                self.settings.new_size = [width, height];
+                self.settings.save();
+                self.start = None;
+                self.info(tf("Новый файл {} × {}", &[&width, &height]));
+            }
+            StartAction::Open(p) => self.open_path(p),
+            StartAction::Browse => self.jobs.pick_open(self.doc.dir()),
+            StartAction::ClearRecent => {
+                self.settings.recent.clear();
+                self.settings.save();
+            }
+            StartAction::Close => self.start = None,
+        }
     }
 
     fn info(&mut self, msg: impl Into<String>) {
@@ -154,7 +224,8 @@ impl App {
 
     /// Открывает документ в новой вкладке (или на месте пустой «Без имени»).
     fn add_tab(&mut self, doc: Document) {
-        if self.doc.is_pristine() {
+        if self.blank {
+            self.blank = false;
             self.put_active(Box::new(Tab { doc, ..Tab::default() }));
             return;
         }
@@ -179,8 +250,10 @@ impl App {
 
     fn remove_active(&mut self) {
         if self.tabs.len() == 1 {
-            // последняя вкладка не исчезает, а становится пустой
+            // последняя вкладка не исчезает, а становится пустой — и показывается стартовый экран
             self.put_active(Box::default());
+            self.blank = true;
+            self.open_start();
             return;
         }
         self.tabs.remove(self.active);
@@ -221,11 +294,13 @@ impl App {
         // уже открыт — просто переходим на его вкладку
         let same = |d: &Document| d.path.as_deref().is_some_and(|p| p == path);
         if let Some(i) = self.tabs.iter().position(|s| s.parked.as_ref().map_or(same(&self.doc), |t| same(&t.doc))) {
+            self.start = None;
             return self.switch_to(i);
         }
         match Document::open(&path) {
             Ok(doc) => {
                 self.add_tab(doc);
+                self.start = None;
                 self.settings.push_recent(&path);
                 self.info(tf("Открыт {}", &[&(path.display())]));
             }
@@ -400,6 +475,16 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // общая таблица сочетаний UKeyAnimate и UDrawThis; модификаторы сравниваются точно
         let on = |s: &Shortcut| s.pressed(ctx);
+        if self.start.is_some() {
+            // стартовый экран: только файлы и выход, документа под ним нет
+            if on(&sc::QUIT) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if on(&sc::OPEN) {
+                self.jobs.pick_open(self.doc.dir());
+            }
+            return;
+        }
         if on(&sc::REDO) || on(&sc::REDO_ALT) {
             self.doc.redo();
         }
@@ -419,7 +504,7 @@ impl App {
             self.jobs.pick_open(self.doc.dir());
         }
         if on(&sc::NEW) {
-            self.add_tab(Document::default());
+            self.open_start();
         }
         if on(&sc::CLOSE_TAB) {
             self.close_tab(self.active);
@@ -533,13 +618,14 @@ impl App {
     }
 
     fn menu(&mut self, ui: &mut egui::Ui) {
+        let work = self.start.is_none();
         egui::MenuBar::new().ui(ui, |ui| {
             ui.add(egui::Image::new(egui::include_image!("../assets/app-icon-256.png")).fit_to_exact_size(egui::vec2(18.0, 18.0)));
             ui.add_space(4.0);
             ui.menu_button(tr("Файл"), |ui| {
                 ui.set_min_width(MENU_W);
-                if menu::item(ui, tr("Новый"), "Ctrl+N").clicked() {
-                    self.add_tab(Document::default());
+                if menu::item(ui, tr("Новый…"), "Ctrl+N").clicked() {
+                    self.open_start();
                 }
                 if menu::item(ui, tr("Открыть…"), "Ctrl+O").clicked() {
                     self.jobs.pick_open(self.doc.dir());
@@ -547,96 +633,103 @@ impl App {
                 ui.add_enabled_ui(!self.settings.recent.is_empty(), |ui| {
                     ui.menu_button(tr("Недавние файлы"), |ui| self.recent_menu(ui));
                 });
-                if menu::item(ui, tr("Закрыть вкладку"), "Ctrl+W").clicked() {
-                    self.close_tab(self.active);
-                }
-                ui.separator();
-                if menu::item(ui, tr("Сохранить"), "Ctrl+S").clicked() {
-                    self.save(false, After::Nothing);
-                }
-                if menu::item(ui, tr("Сохранить как…"), "Ctrl+Shift+S").clicked() {
-                    self.save(true, After::Nothing);
-                }
-                ui.separator();
-                if menu::item(ui, tr("Импорт спрайтов…"), "").clicked() {
-                    self.jobs.pick_import(self.doc.dir());
-                }
-                if menu::item(ui, tr("Перезагрузить изображения"), "").on_hover_text(tr("После правки PNG во внешнем редакторе")).clicked()
-                {
-                    self.textures.clear();
-                }
-                ui.separator();
-                if menu::item(ui, tr("Экспорт…"), "Ctrl+E").clicked() {
-                    self.open_export();
-                }
+                // на стартовом экране документа нет — команды над ним недоступны
+                ui.add_enabled_ui(work, |ui| {
+                    if menu::item(ui, tr("Закрыть вкладку"), "Ctrl+W").clicked() {
+                        self.close_tab(self.active);
+                    }
+                    ui.separator();
+                    if menu::item(ui, tr("Сохранить"), "Ctrl+S").clicked() {
+                        self.save(false, After::Nothing);
+                    }
+                    if menu::item(ui, tr("Сохранить как…"), "Ctrl+Shift+S").clicked() {
+                        self.save(true, After::Nothing);
+                    }
+                    ui.separator();
+                    if menu::item(ui, tr("Импорт спрайтов…"), "").clicked() {
+                        self.jobs.pick_import(self.doc.dir());
+                    }
+                    if menu::item(ui, tr("Перезагрузить изображения"), "").on_hover_text(tr("После правки PNG во внешнем редакторе")).clicked()
+                    {
+                        self.textures.clear();
+                    }
+                    ui.separator();
+                    if menu::item(ui, tr("Экспорт…"), "Ctrl+E").clicked() {
+                        self.open_export();
+                    }
+                });
                 ui.separator();
                 if menu::item(ui, tr("Выход"), "Ctrl+Q").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            ui.menu_button(tr("Правка"), |ui| {
-                ui.set_min_width(MENU_W);
-                if menu::item_if(ui, self.doc.history.can_undo(), tr("Отменить"), "Ctrl+Z").clicked() {
-                    self.doc.undo();
-                }
-                if menu::item_if(ui, self.doc.history.can_redo(), tr("Повторить"), "Ctrl+Shift+Z").clicked() {
-                    self.doc.redo();
-                }
-                ui.separator();
-                let has_keys = self.doc.state.is_some();
-                if menu::item_if(ui, has_keys, tr("Копировать ключи"), "Ctrl+C").clicked() {
-                    let n = self.doc.copy_keys();
-                    self.info(tf("Скопировано ключей: {}", &[&n]));
-                }
-                if menu::item_if(ui, has_keys, tr("Вырезать ключи"), "Ctrl+X").clicked() && self.doc.copy_keys() > 0 {
-                    self.doc.delete_keys();
-                }
-                if menu::item_if(ui, has_keys && self.doc.has_key_clipboard(), tr("Вставить ключи на бегунок"), "Ctrl+V").clicked() {
-                    self.doc.paste_keys();
-                }
-                ui.separator();
-                if menu::item(ui, tr("Выделить все слои"), "Ctrl+A").clicked() {
-                    let all: Vec<_> = self.doc.project.rig.walk_tree().into_iter().map(|(p, _)| p).collect();
-                    self.doc.select_only(None);
-                    for id in all {
-                        self.doc.select_click(id, false, true);
+            ui.add_enabled_ui(work, |ui| {
+                ui.menu_button(tr("Правка"), |ui| {
+                    ui.set_min_width(MENU_W);
+                    if menu::item_if(ui, self.doc.history.can_undo(), tr("Отменить"), "Ctrl+Z").clicked() {
+                        self.doc.undo();
                     }
-                }
-                if menu::item(ui, tr("Снять выделение"), "Esc").on_hover_text(tr("Покажет настройки проекта и холста")).clicked()
-                {
-                    self.doc.select_only(None);
-                    self.doc.key_selection.clear();
-                }
+                    if menu::item_if(ui, self.doc.history.can_redo(), tr("Повторить"), "Ctrl+Shift+Z").clicked() {
+                        self.doc.redo();
+                    }
+                    ui.separator();
+                    let has_keys = self.doc.state.is_some();
+                    if menu::item_if(ui, has_keys, tr("Копировать ключи"), "Ctrl+C").clicked() {
+                        let n = self.doc.copy_keys();
+                        self.info(tf("Скопировано ключей: {}", &[&n]));
+                    }
+                    if menu::item_if(ui, has_keys, tr("Вырезать ключи"), "Ctrl+X").clicked() && self.doc.copy_keys() > 0 {
+                        self.doc.delete_keys();
+                    }
+                    if menu::item_if(ui, has_keys && self.doc.has_key_clipboard(), tr("Вставить ключи на бегунок"), "Ctrl+V").clicked() {
+                        self.doc.paste_keys();
+                    }
+                    ui.separator();
+                    if menu::item(ui, tr("Выделить все слои"), "Ctrl+A").clicked() {
+                        let all: Vec<_> = self.doc.project.rig.walk_tree().into_iter().map(|(p, _)| p).collect();
+                        self.doc.select_only(None);
+                        for id in all {
+                            self.doc.select_click(id, false, true);
+                        }
+                    }
+                    if menu::item(ui, tr("Снять выделение"), "Esc").on_hover_text(tr("Покажет настройки проекта и холста")).clicked()
+                    {
+                        self.doc.select_only(None);
+                        self.doc.key_selection.clear();
+                    }
+                })
             });
-            ui.menu_button(tr("Вид"), |ui| {
-                ui.set_min_width(MENU_W);
-                if menu::row(ui, true, Mark::Space, tr("Приблизить"), &sc::ZOOM_IN.label()).clicked() {
-                    self.viewport.zoom_by(ZOOM_STEP);
-                }
-                if menu::row(ui, true, Mark::Space, tr("Отдалить"), &sc::ZOOM_OUT.label()).clicked() {
-                    self.viewport.zoom_by(1.0 / ZOOM_STEP);
-                }
-                if menu::row(ui, true, Mark::Space, "100 %", &sc::ZOOM_100.label()).clicked() {
-                    self.viewport.zoom_100();
-                }
-                if menu::row(ui, true, Mark::Space, tr("Вписать холст"), &sc::ZOOM_FIT.label()).clicked() {
-                    self.viewport.fit = true;
-                }
-                ui.separator();
-                menu::check(ui, &mut self.onion.enabled, "Onion skin", "O");
-                menu::check(ui, &mut self.preview.open, tr("Предпросмотр"), "P");
-                ui.separator();
-                let s = &mut self.viewport.settings;
-                menu::check(ui, &mut s.rulers, tr("Линейки"), "Ctrl+R");
-                menu::check(ui, &mut s.guides, tr("Направляющие"), "Ctrl+;");
-                menu::check(ui, &mut s.lock_guides, tr("Закрепить направляющие"), "");
-                menu::check(ui, &mut s.snap, tr("Привязка"), "Ctrl+Shift+;")
-                    .on_hover_text(tr("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки"));
-                ui.separator();
-                if menu::row(ui, true, Mark::Space, tr("Удалить все направляющие"), "").clicked() {
-                    self.doc.project.guides = Default::default();
-                    self.doc.touch();
-                }
+            ui.add_enabled_ui(work, |ui| {
+                ui.menu_button(tr("Вид"), |ui| {
+                    ui.set_min_width(MENU_W);
+                    if menu::row(ui, true, Mark::Space, tr("Приблизить"), &sc::ZOOM_IN.label()).clicked() {
+                        self.viewport.zoom_by(ZOOM_STEP);
+                    }
+                    if menu::row(ui, true, Mark::Space, tr("Отдалить"), &sc::ZOOM_OUT.label()).clicked() {
+                        self.viewport.zoom_by(1.0 / ZOOM_STEP);
+                    }
+                    if menu::row(ui, true, Mark::Space, "100 %", &sc::ZOOM_100.label()).clicked() {
+                        self.viewport.zoom_100();
+                    }
+                    if menu::row(ui, true, Mark::Space, tr("Вписать холст"), &sc::ZOOM_FIT.label()).clicked() {
+                        self.viewport.fit = true;
+                    }
+                    ui.separator();
+                    menu::check(ui, &mut self.onion.enabled, "Onion skin", "O");
+                    menu::check(ui, &mut self.preview.open, tr("Предпросмотр"), "P");
+                    ui.separator();
+                    let s = &mut self.viewport.settings;
+                    menu::check(ui, &mut s.rulers, tr("Линейки"), "Ctrl+R");
+                    menu::check(ui, &mut s.guides, tr("Направляющие"), "Ctrl+;");
+                    menu::check(ui, &mut s.lock_guides, tr("Закрепить направляющие"), "");
+                    menu::check(ui, &mut s.snap, tr("Привязка"), "Ctrl+Shift+;")
+                        .on_hover_text(tr("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки"));
+                    ui.separator();
+                    if menu::row(ui, true, Mark::Space, tr("Удалить все направляющие"), "").clicked() {
+                        self.doc.project.guides = Default::default();
+                        self.doc.touch();
+                    }
+                })
             });
             ui.menu_button(tr("Настройки"), |ui| {
                 ui.set_min_width(MENU_W);
@@ -693,9 +786,12 @@ impl App {
     fn status_bar(&self, ui: &mut egui::Ui) {
         let weak = theme::p().text_weak;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(format!("{:.0} %", self.viewport.zoom() * 100.0)).color(weak)).on_hover_text(tr("Масштаб холста"));
-            if let Some(p) = self.viewport.cursor {
-                ui.label(egui::RichText::new(format!("X {:.0}  Y {:.0}", p.x, p.y)).color(weak).monospace());
+            // масштаб и координаты — только когда виден холст
+            if self.start.is_none() {
+                ui.label(egui::RichText::new(format!("{:.0} %", self.viewport.zoom() * 100.0)).color(weak)).on_hover_text(tr("Масштаб холста"));
+                if let Some(p) = self.viewport.cursor {
+                    ui.label(egui::RichText::new(format!("X {:.0}  Y {:.0}", p.x, p.y)).color(weak).monospace());
+                }
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if self.jobs.busy {
@@ -766,6 +862,40 @@ impl App {
             Choice::Cancel => {}
         }
     }
+
+    /// Окна поверх всего, сохранение масштаба и заголовок окна — общие для стартового экрана и работы.
+    fn finish_frame(&mut self, ctx: &egui::Context) {
+        self.confirm_dialog(ctx);
+        self.export_window(ctx);
+        self.about.window(ctx, egui::include_image!("../assets/app-icon-256.png"));
+        if let Some(v) = self.about.take_announcement() {
+            self.info(tf("Доступна версия {}", &[&v]));
+        }
+        if self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // запомнить, из какой вкладки открыт фоновый диалог
+        if self.jobs.busy && self.job_tab.is_none() {
+            self.job_tab = Some(self.tabs[self.active].id);
+        }
+
+        // масштаб интерфейса меняется и из меню, и горячими клавишами egui — сохраняем любое изменение
+        let zoom = ctx.zoom_factor();
+        if (zoom - self.settings.ui_scale).abs() > 0.001 {
+            self.settings.ui_scale = zoom;
+            self.settings.save();
+        }
+
+        if self.seen_revision != self.doc.revision {
+            self.seen_revision = self.doc.revision;
+            self.textures.prune(&self.doc.project.rig);
+        }
+        let title = self.doc.title();
+        if title != self.last_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.last_title = title;
+        }
+    }
 }
 
 impl eframe::App for App {
@@ -792,17 +922,29 @@ impl eframe::App for App {
 
         let bar = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin::symmetric(8, 4));
         egui::Panel::top("menu").frame(bar).show(ui, |ui| self.menu(ui));
-        let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 });
-        let infos = self.tab_infos();
-        let tab_action = egui::Panel::top("tabs").frame(strip).show(ui, |ui| tabs::bar(ui, &infos, self.active)).inner;
-        match tab_action {
-            Some(TabAction::Select(i)) => self.switch_to(i),
-            Some(TabAction::Close(i)) => self.close_tab(i),
-            Some(TabAction::New) => self.add_tab(Document::default()),
-            None => {}
+        // вкладки видны, если есть что открыть, — и над стартовым экраном тоже
+        if self.start.is_none() || self.has_work() {
+            let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 });
+            let infos = self.tab_infos();
+            let tab_action = egui::Panel::top("tabs").frame(strip).show(ui, |ui| tabs::bar(ui, &infos, self.active)).inner;
+            match tab_action {
+                Some(TabAction::Select(i)) => {
+                    self.switch_to(i);
+                    self.start = None;
+                }
+                Some(TabAction::Close(i)) => self.close_tab(i),
+                Some(TabAction::New) => self.open_start(),
+                None => {}
+            }
         }
 
         egui::Panel::bottom("status").frame(bar).show(ui, |ui| self.status_bar(ui));
+
+        if self.start.is_some() {
+            egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| self.start_screen(ui));
+            self.finish_frame(&ctx);
+            return;
+        }
 
         let side = egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 8 });
 
@@ -850,35 +992,6 @@ impl eframe::App for App {
         }
 
         self.preview.ui(&ctx, &self.doc, &mut self.textures);
-        self.confirm_dialog(&ctx);
-        self.export_window(&ctx);
-        self.about.window(&ctx, egui::include_image!("../assets/app-icon-256.png"));
-        if let Some(v) = self.about.take_announcement() {
-            self.info(tf("Доступна версия {}", &[&v]));
-        }
-        if self.allow_close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        // запомнить, из какой вкладки открыт фоновый диалог
-        if self.jobs.busy && self.job_tab.is_none() {
-            self.job_tab = Some(self.tabs[self.active].id);
-        }
-
-        // масштаб интерфейса меняется и из меню, и горячими клавишами egui — сохраняем любое изменение
-        let zoom = ctx.zoom_factor();
-        if (zoom - self.settings.ui_scale).abs() > 0.001 {
-            self.settings.ui_scale = zoom;
-            self.settings.save();
-        }
-
-        if self.seen_revision != self.doc.revision {
-            self.seen_revision = self.doc.revision;
-            self.textures.prune(&self.doc.project.rig);
-        }
-        let title = self.doc.title();
-        if title != self.last_title {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            self.last_title = title;
-        }
+        self.finish_frame(&ctx);
     }
 }

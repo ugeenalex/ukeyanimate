@@ -122,11 +122,6 @@ impl Document {
         format!("{}{} — UKeyAnimate", if self.dirty { "• " } else { "" }, self.name())
     }
 
-    /// Новый документ, в котором ещё ничего не сделано: его можно заменить открытым файлом.
-    pub fn is_pristine(&self) -> bool {
-        self.path.is_none() && !self.dirty && self.project.rig.parts.is_empty()
-    }
-
     // ---------- история ----------
 
     /// Модель изменилась (в том числе промежуточно, при перетаскивании).

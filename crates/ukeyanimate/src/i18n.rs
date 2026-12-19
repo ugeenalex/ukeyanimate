@@ -155,6 +155,10 @@ mod tests {
                     if before.ends_with("expect(") {
                         continue;
                     }
+                    // двуязычные данные со своей парой `en:` (пресеты стартового экрана)
+                    if before.ends_with("ru: ") {
+                        continue;
+                    }
                     let wrapped = before.ends_with("tr(") || before.ends_with("tf(");
                     if !wrapped {
                         problems.push(format!("{}: не через tr(): {lit}", f.display()));
