@@ -269,61 +269,76 @@ impl Timeline {
         ui.add(egui::Slider::new(&mut self.frame_w, MIN_FRAME_W..=MAX_FRAME_W).show_value(false));
     }
 
+    /// Панель над таймлайном в три зоны: слева onion skin, предпросмотр и ключ; по центру
+    /// воспроизведение, текущий кадр и время; справа длина анимации. Частота — в «Настройках проекта».
     fn toolbar(ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool) {
-        ui.horizontal(|ui| {
-            ui.set_min_height(34.0);
-            let has_state = doc.state.is_some();
-            ui.add_enabled_ui(has_state, |ui| {
-                if icons::button(ui, icons::FIRST, tr("В начало (Home)")).clicked() {
-                    doc.frame = 0;
-                }
-                if icons::button(ui, icons::PREV, tr("Кадр назад (←)")).clicked() {
-                    doc.set_frame(doc.frame as i64 - 1);
-                }
-                let (src, hint) = if doc.playing { (icons::PAUSE, tr("Пауза (Enter)")) } else { (icons::PLAY, tr("Воспроизвести (Enter)")) };
-                if icons::button(ui, src, hint).clicked() {
-                    doc.toggle_play();
-                }
-                if icons::button(ui, icons::NEXT, tr("Кадр вперёд (→)")).clicked() {
-                    doc.set_frame(doc.frame as i64 + 1);
-                }
-                if icons::button(ui, icons::LAST, tr("К концу анимации (End)")).clicked() {
-                    doc.frame = doc.length().saturating_sub(1);
-                }
-                if let Some(si) = doc.state {
-                    let mut looped = doc.project.rig.states[si].looped;
-                    if icons::toggle(ui, &mut looped, icons::LOOP, tr("Зациклить воспроизведение")).clicked() {
-                        doc.checkpoint();
-                        doc.project.rig.states[si].looped = looped;
-                    }
-                }
-            });
+        let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
+        let zone = |layout: egui::Layout| egui::UiBuilder::new().max_rect(row).layout(layout);
 
-            ui.separator();
-            icons::toggle(ui, &mut onion.enabled, icons::ONION, tr("Onion skin (O). Скобки на линейке задают диапазон"));
-            icons::toggle(ui, preview, icons::PREVIEW, tr("Предпросмотр (P): кадр так, как он будет в экспорте"));
-            let can_key = doc.state.is_some() && !doc.selection.is_empty();
-            if icons::enabled_button(ui, can_key, icons::KEY, tr("Ключ на выделенные слои (K)")).clicked() {
-                add_key(doc);
+        let mut left = ui.new_child(zone(egui::Layout::left_to_right(egui::Align::Center)));
+        icons::toggle(&mut left, &mut onion.enabled, icons::ONION, tr("Onion skin (O). Скобки на линейке задают диапазон"));
+        icons::toggle(&mut left, preview, icons::PREVIEW, tr("Предпросмотр (P): кадр так, как он будет в экспорте"));
+        let can_key = doc.state.is_some() && !doc.selection.is_empty();
+        if icons::enabled_button(&mut left, can_key, icons::KEY, tr("Ключ на выделенные слои (K)")).clicked() {
+            add_key(doc);
+        }
+        let left_end = left.min_rect().right();
+
+        let mut right = ui.new_child(zone(egui::Layout::right_to_left(egui::Align::Center)));
+        if let Some(st) = doc.current_state() {
+            right
+                .label(egui::RichText::new(tf("{} кадр.", &[&st.length])).color(theme::p().text_weak))
+                .on_hover_text(tr("Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу"));
+        }
+        let right_start = right.min_rect().left();
+
+        // центр: ширина группы с прошлого кадра, чтобы встать ровно посередине панели
+        let id = egui::Id::unique("timeline-center-w");
+        let w: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(300.0);
+        let x = (row.center().x - w / 2.0).clamp(left_end + 12.0, (right_start - 12.0 - w).max(left_end + 12.0));
+        let center_rect = egui::Rect::from_min_size(egui::pos2(x, row.top()), egui::vec2(w + 40.0, row.height()));
+        let mut center = ui.new_child(egui::UiBuilder::new().max_rect(center_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let has_state = doc.state.is_some();
+        center.add_enabled_ui(has_state, |ui| {
+            if icons::button(ui, icons::FIRST, tr("В начало (Home)")).clicked() {
+                doc.frame = 0;
             }
-
-            ui.separator();
-            ui.add_enabled_ui(has_state, |ui| {
-                // кадры в интерфейсе — с 1
-                let mut shown = doc.frame + 1;
-                if widgets::int(ui, &mut shown, "", "", 1..=MAX_FRAME + 1, 56.0).on_hover_text(tr("Текущий кадр")).changed() {
-                    doc.frame = shown - 1;
-                    doc.playing = false;
+            if icons::button(ui, icons::PREV, tr("Кадр назад (←)")).clicked() {
+                doc.set_frame(doc.frame as i64 - 1);
+            }
+            let (src, hint) = if doc.playing { (icons::PAUSE, tr("Пауза (Enter)")) } else { (icons::PLAY, tr("Воспроизвести (Enter)")) };
+            if icons::button(ui, src, hint).clicked() {
+                doc.toggle_play();
+            }
+            if icons::button(ui, icons::NEXT, tr("Кадр вперёд (→)")).clicked() {
+                doc.set_frame(doc.frame as i64 + 1);
+            }
+            if icons::button(ui, icons::LAST, tr("К концу анимации (End)")).clicked() {
+                doc.frame = doc.length().saturating_sub(1);
+            }
+            if let Some(si) = doc.state {
+                let mut looped = doc.project.rig.states[si].looped;
+                if icons::toggle(ui, &mut looped, icons::LOOP, tr("Зациклить воспроизведение")).clicked() {
+                    doc.checkpoint();
+                    doc.project.rig.states[si].looped = looped;
                 }
-            });
-            widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, 76.0).on_hover_text(tr("Кадров в секунду"));
+            }
+            ui.add_space(8.0);
+            // кадры в интерфейсе — с 1
+            let mut shown = doc.frame + 1;
+            if widgets::int(ui, &mut shown, "", "", 1..=MAX_FRAME + 1, 56.0).on_hover_text(tr("Текущий кадр")).changed() {
+                doc.frame = shown - 1;
+                doc.playing = false;
+            }
             let secs = doc.frame as f32 / doc.project.fps.max(1) as f32;
-            ui.label(egui::RichText::new(format!("{secs:.2} s")).monospace().color(theme::p().text_weak));
-            if let Some(st) = doc.current_state() {
-                ui.label(egui::RichText::new(tf("· {} кадр.", &[&st.length])).color(theme::p().text_weak))
-                    .on_hover_text(tr("Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу"));
-            }
+            ui.label(egui::RichText::new(format!("{secs:.2} s")).monospace().color(theme::p().text_weak))
+                .on_hover_text(tf("Время от начала при {} fps", &[&doc.project.fps]));
         });
+        let used = center.min_rect().width();
+        if (used - w).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_repaint();
+        }
     }
 
     fn follow_playhead(&mut self, doc: &Document, grid_w: f32) {

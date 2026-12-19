@@ -243,8 +243,7 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Предпросмотр (P): кадр так, как он будет в экспорте", "Preview (P): the frame as it will be exported"),
     ("Ключ на выделенные слои (K)", "Key selected layers (K)"),
     ("Текущий кадр", "Current frame"),
-    ("Кадров в секунду", "Frames per second"),
-    ("· {} кадр.", "· {} fr."),
+    ("Время от начала при {} fps", "Time from start at {} fps"),
     (
         "Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу",
         "Animation length. The end is the blue marker on the ruler; double-click it to snap to the last key",

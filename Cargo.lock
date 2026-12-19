@@ -2774,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "ukey-core"
-version = "0.1.38"
+version = "0.1.39"
 dependencies = [
  "anyhow",
  "glam",
@@ -2786,7 +2786,7 @@ dependencies = [
 
 [[package]]
 name = "ukeyanimate"
-version = "0.1.38"
+version = "0.1.39"
 dependencies = [
  "anyhow",
  "eframe",
