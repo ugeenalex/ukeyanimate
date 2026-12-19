@@ -49,6 +49,9 @@ struct ExportDialog {
     preview: uare_ui::export::Preview,
 }
 
+/// Ширина всплывающего раздела у полосы слева от «Свойств».
+const DOCK_POPOVER_W: f32 = 290.0;
+
 pub struct App {
     // ---- активная вкладка (остальные припаркованы в `tabs`) ----
     doc: Document,
@@ -67,6 +70,8 @@ pub struct App {
     preview: Preview,
     /// Размер плавающей панели изменён перетаскиванием и ещё не записан в настройки.
     panels_dirty: bool,
+    /// Открытый раздел полосы слева от «Свойств» (изгиб, выравнивание, привязка, проект).
+    dock_open: Option<usize>,
     jobs: Jobs,
     trim_padding: u32,
     /// Прошлый экспорт был «Все состояния»: его повторяет Ctrl+Shift+E.
@@ -110,6 +115,7 @@ impl App {
             settings,
             preview: Preview::default(),
             panels_dirty: false,
+            dock_open: None,
             jobs: Jobs::new(cc.egui_ctx.clone()),
             trim_padding: 2,
             last_export_all: None,
@@ -999,20 +1005,31 @@ impl eframe::App for App {
         }
 
         // холст — во всё окно, панели плавают над ним и сворачиваются в значки
+        use uare_ui::float::{self, Edge};
         let area = ui.available_rect_before_wrap();
         let ruler = if self.viewport.settings.rulers { crate::panels::guides::RULER } else { 0.0 };
         let inner = egui::Rect::from_min_max(area.min + egui::vec2(ruler, ruler), area.max);
         let before = self.settings.panels;
         let (mut dl, mut dr, mut db) = (before.left.dock(), before.right.dock(), before.bottom.dock());
         let place = uare_ui::float::place(inner, dl, dr, Some(db));
-        self.viewport.free = Some(place.free);
+        // полоса разделов — слева от «Свойств» (под их значком, если свёрнуты); свободная часть
+        // кончается у неё
+        let strip_pos = if dr.open {
+            egui::pos2(place.right.left() - float::GAP - float::STRIP_W, place.right.top())
+        } else {
+            egui::pos2(place.right.left(), place.right.bottom() + float::GAP)
+        };
+        let mut free = place.free;
+        // открытый раздел закрывает часть холста — кнопки вьюпорта встают левее него
+        let popover_w = if self.dock_open.is_some() { DOCK_POPOVER_W + float::GAP } else { 0.0 };
+        free.max.x = free.max.x.min(strip_pos.x - popover_w).max(free.min.x);
+        self.viewport.free = Some(free);
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.viewport.pen = self.tablet.pen_active();
             self.viewport.ui(ui, &mut self.doc, &mut self.textures, &self.onion);
         });
 
-        use uare_ui::float::{self, Edge};
         float::panel(&ctx, "ukey-scene", place.left, Edge::Left, &mut dl, tr("Сцена"), true, uare_ui::icons::SIDEBAR_LEFT, 220.0..=480.0, |ui, _| {
             states::ui(ui, &mut self.doc);
         });
@@ -1029,18 +1046,37 @@ impl eframe::App for App {
             uare_ui::icons::SIDEBAR_RIGHT,
             300.0..=560.0,
             |ui, _| {
-                egui::Panel::bottom("project-settings")
-                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))
-                    .resizable(false)
-                    .show(ui, |ui| inspector::project_panel(ui, &mut self.doc));
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     // содержимое не должно расширять панель
                     ui.set_width(ui.available_width());
                     ui.set_max_width(ui.available_width());
-                    i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut self.viewport.settings, &mut self.inspector);
+                    i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut self.inspector);
                 });
             },
         );
+
+        // полоса разделов слева от «Свойств»: изгиб, выравнивание, привязка, настройки проекта
+        let bend = inspector::bend_target(&self.doc);
+        let items = [
+            float::DockItem { icon: uare_ui::icons::BEND, title: tr("Изгиб"), enabled: bend.is_some() },
+            float::DockItem { icon: uare_ui::icons::ALIGN, title: tr("Выравнивание"), enabled: !self.doc.selection.is_empty() },
+            float::DockItem { icon: uare_ui::icons::MAGNET, title: tr("Привязка"), enabled: true },
+            float::DockItem { icon: uare_ui::icons::ADJUSTMENTS, title: tr("Настройки проекта"), enabled: true },
+        ];
+        let strip = float::strip(&ctx, "ukey-docks", strip_pos, &items, &mut self.dock_open);
+        if let Some(i) = self.dock_open {
+            let bottom = place.bottom.filter(|_| db.open).map_or(inner.bottom() - float::GAP, |b| b.top() - float::GAP);
+            float::popover(&ctx, "ukey-dock-pop", strip, DOCK_POPOVER_W, bottom, |ui| match i {
+                0 => {
+                    if let Some(id) = bend {
+                        inspector::bend_section(ui, &mut self.doc, id);
+                    }
+                }
+                1 => inspector::align_section(ui, &mut self.doc, &mut self.textures, &ctx, &mut self.inspector),
+                2 => inspector::snap_section(ui, &mut self.viewport.settings),
+                _ => inspector::project_panel(ui, &mut self.doc),
+            });
+        }
 
         let mut t_action = None;
         if let Some(rect) = place.bottom {

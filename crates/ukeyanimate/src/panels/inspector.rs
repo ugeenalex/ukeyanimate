@@ -28,7 +28,7 @@ impl Default for InspectorState {
     }
 }
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &mut ViewSettings, st: &mut InspectorState) -> Option<InspectorAction> {
+pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mut InspectorState) -> Option<InspectorAction> {
     let mut action = None;
     let ctx = ui.ctx().clone();
     widgets::fit_fields(ui);
@@ -67,7 +67,6 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
                 misc_rows(ui, doc, id);
             },
         );
-        bend_section(ui, doc, id);
         if doc.state.is_some() {
             effects_section(ui, doc, id);
         } else {
@@ -75,8 +74,6 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
         }
     }
     if n >= 1 {
-        align_section(ui, doc, tex, &ctx, st);
-        snap_section(ui, view);
         return action;
     }
     // части не выбраны — свойства состояния или эталона
@@ -124,12 +121,11 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
             },
         );
     }
-    snap_section(ui, view);
     action
 }
 
 /// «Привязка»: в заголовке — общий тумблер (Ctrl+Shift+;), ниже — к чему привязывать.
-fn snap_section(ui: &mut egui::Ui, view: &mut ViewSettings) {
+pub fn snap_section(ui: &mut egui::Ui, view: &mut ViewSettings) {
     let on = view.snap;
     widgets::card(
         ui,
@@ -411,7 +407,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
     }
 }
 
-fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, st: &mut InspectorState) {
+pub fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, st: &mut InspectorState) {
     widgets::card(
         ui,
         "sec-align",
@@ -491,11 +487,15 @@ fn flip(doc: &mut Document, horizontal: bool) {
 
 /// Цветовые эффекты части. В эталоне — значения части, в состоянии — ключи на текущем кадре.
 /// Точки изгиба: в эталоне — расстановка, в состоянии — углы сгиба на текущем кадре.
-fn bend_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
+/// Часть, у которой можно править изгиб: выбрана одна часть со спрайтом (в состоянии — с точками).
+pub fn bend_target(doc: &Document) -> Option<PartId> {
+    let id = doc.selected.filter(|id| doc.selection.len() == 1 && doc.project.rig.parts.contains_key(*id))?;
     let part = &doc.project.rig.parts[id];
-    if part.sprite.is_none() || (doc.state.is_some() && !part.bendable()) {
-        return;
-    }
+    (part.sprite.is_some() && (doc.state.is_none() || part.bendable())).then_some(id)
+}
+
+pub fn bend_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
+    let part = &doc.project.rig.parts[id];
     let count = part.bend.len();
     let note = if doc.state.is_some() {
         tr("Сгиб записывается в ключ слоя на текущем кадре вместе с позой")
