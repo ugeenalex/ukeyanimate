@@ -333,4 +333,7 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Новый файл {} × {}", "New file {} × {}"),
     ("Будет записано: {} PNG + {} JSON", "Will write: {} PNG + {} JSON"),
     ("Будет записано: папок с кадрами {} + {} JSON", "Will write: {} frame folders + {} JSON"),
+    ("Кадры PNG", "PNG frames"),
+    ("Повторить экспорт", "Export again"),
+    ("Все кадры состояния одной сеткой в один PNG + JSON с размерами", "All frames of a state in one grid PNG + JSON with sizes"),
 ];

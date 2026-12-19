@@ -399,7 +399,8 @@ impl Timeline {
         if px < ruler.left() || px > ruler.right() {
             return;
         }
-        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("tl-playhead"))).with_clip_rect(area);
+        // свой слой поверх панелей, но под окнами и модальными окнами (экспорт, предпросмотр)
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("tl-playhead"))).with_clip_rect(area);
         p.line_segment([Pos2::new(px, ruler.bottom()), Pos2::new(px, area.bottom())], Stroke::new(1.5, theme::PLAYHEAD));
     }
 

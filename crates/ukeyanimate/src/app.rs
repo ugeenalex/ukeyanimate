@@ -4,7 +4,6 @@ use egui::Key;
 
 use crate::document::Document;
 use crate::i18n::{t_err, tf, tr};
-use crate::icons;
 use crate::jobs::{After, JobResult, Jobs};
 use crate::panels::inspector::{self, InspectorAction, InspectorState};
 use crate::panels::states;
@@ -70,6 +69,8 @@ pub struct App {
     preview: Preview,
     jobs: Jobs,
     trim_padding: u32,
+    /// Прошлый экспорт был «Все состояния»: его повторяет Ctrl+Shift+E.
+    last_export_all: Option<bool>,
     /// Открытое окно экспорта.
     export_dialog: Option<ExportDialog>,
     status: Option<(String, bool)>,
@@ -110,6 +111,7 @@ impl App {
             preview: Preview::default(),
             jobs: Jobs::new(cc.egui_ctx.clone()),
             trim_padding: 2,
+            last_export_all: None,
             export_dialog: None,
             status: None,
             pending: None,
@@ -352,15 +354,27 @@ impl App {
             return self.error(tr("Нет состояний для экспорта"));
         }
         let dir = self.doc.export_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-        self.export_dialog = Some(ExportDialog { dir, all: self.doc.state.is_none(), preview: uare_ui::export::Preview::default() });
+        let all = self.last_export_all.unwrap_or(false) || self.doc.state.is_none();
+        self.export_dialog = Some(ExportDialog { dir, all, preview: uare_ui::export::Preview::default() });
     }
 
-    fn run_export(&mut self, d: &ExportDialog) {
-        if d.dir.trim().is_empty() {
+    /// Ctrl+Shift+E: экспорт с прошлыми настройками в прошлую папку; если её нет — окно.
+    fn export_again(&mut self) {
+        let dir = self.doc.project.export_dir.as_ref().and(self.doc.export_dir());
+        let all = self.last_export_all.unwrap_or(self.doc.state.is_none()) || self.doc.state.is_none();
+        match dir {
+            Some(dir) if !self.doc.project.rig.states.is_empty() => self.run_export(&dir.to_string_lossy(), all),
+            _ => self.open_export(),
+        }
+    }
+
+    fn run_export(&mut self, dir: &str, all: bool) {
+        if dir.trim().is_empty() {
             return self.error(tr("Укажите папку для экспорта"));
         }
-        let out = PathBuf::from(d.dir.trim());
-        let only = if d.all { None } else { self.doc.state };
+        let out = PathBuf::from(dir.trim());
+        self.last_export_all = Some(all);
+        let only = if all { None } else { self.doc.state };
         self.doc.set_export_dir(&out);
         let opts = self.doc.export_options(self.trim_padding);
         let dir = self.doc.dir().map(std::path::Path::to_path_buf);
@@ -370,83 +384,68 @@ impl App {
 
     fn export_window(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.export_dialog.take() else { return };
-        let (mut go, mut close) = (false, false);
         let state_name = self.doc.current_state().map(|s| s.name.clone());
         let n_states = self.doc.project.rig.states.len();
         if state_name.is_none() {
             d.all = true;
         }
         self.request_export_preview(&mut d);
-        egui::Modal::new(egui::Id::unique("export-dialog")).show(ctx, |ui| {
-            ui.label(egui::RichText::new(tr("Экспорт")).font(theme::title()));
+        // вкладки — раскладка результата; у каждой свои подсказки, общие настройки состояний и области
+        let tabs = [uare_ui::export::Tab { label: tr("Лист спрайтов"), enabled: true }, uare_ui::export::Tab { label: tr("Кадры PNG"), enabled: true }];
+        let mut tab = usize::from(self.doc.project.export_layout == ExportLayout::Frames);
+        let mut preview = std::mem::take(&mut d.preview);
+        let action = uare_ui::export::window(ctx, &tabs, &mut tab, &mut d.dir, uare_ui::export::Dest::Folder, &mut preview, |ui, tab| {
+            widgets::fit_fields(ui);
+            let hint = if tab == 0 {
+                tr("Все кадры состояния одной сеткой в один PNG + JSON с размерами")
+            } else {
+                tr("Каждый кадр — отдельный PNG в папке состояния + JSON")
+            };
+            ui.label(egui::RichText::new(hint).color(theme::p().text_weak));
             ui.add_space(6.0);
-            uare_ui::export::columns(
-                ui,
-                |ui| {
-                    widgets::fit_fields(ui);
-                    let p = &mut self.doc.project;
-                    widgets::row(ui, tr("Формат"), |ui| {
-                        ui.vertical(|ui| {
-                            ui.radio_value(&mut p.export_layout, ExportLayout::SpriteSheet, tr("Лист спрайтов"))
-                                .on_hover_text(tr("Все кадры одной сеткой в один PNG + JSON с размерами"));
-                            ui.radio_value(&mut p.export_layout, ExportLayout::Frames, tr("Отдельные кадры"))
-                                .on_hover_text(tr("Каждый кадр — отдельный PNG в папке состояния + JSON"));
-                        });
-                    });
-                    widgets::row(ui, tr("Состояния"), |ui| {
-                        ui.vertical(|ui| {
-                            match &state_name {
-                                Some(name) => {
-                                    ui.radio_value(&mut d.all, false, tf("Текущее: {}", &[&name]));
-                                }
-                                None => {
-                                    ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
-                                }
-                            }
-                            ui.radio_value(&mut d.all, true, tf("Все ({})", &[&n_states]));
-                        });
-                    });
-                    widgets::row(ui, tr("Область"), |ui| {
-                        ui.checkbox(&mut p.export_canvas, tr("по холсту"));
-                    });
-                    if !p.export_canvas {
-                        widgets::row(ui, tr("Отступ"), |ui| {
-                            widgets::int(ui, &mut self.trim_padding, "", " px", 0..=64, 90.0);
-                        });
-                    }
-                    widgets::row(ui, tr("Папка"), |ui| {
-                        let w = ui.available_width() - 40.0;
-                        ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(&mut d.dir).hint_text(tr("путь к папке")));
-                        if icons::button(ui, icons::FOLDER_OPEN, tr("Выбрать папку…")).clicked() {
-                            let start = (!d.dir.is_empty()).then(|| PathBuf::from(&d.dir));
-                            self.jobs.pick_export_dir(start.as_deref().or(self.doc.dir()));
+            let p = &mut self.doc.project;
+            widgets::row(ui, tr("Состояния"), |ui| {
+                ui.vertical(|ui| {
+                    match &state_name {
+                        Some(name) => {
+                            ui.radio_value(&mut d.all, false, tf("Текущее: {}", &[&name]));
                         }
-                    });
-                    ui.add_space(4.0);
-                    let states = if d.all { n_states } else { 1 };
-                    let files = if self.doc.project.export_layout == ExportLayout::SpriteSheet {
-                        tf("Будет записано: {} PNG + {} JSON", &[&states, &states])
-                    } else {
-                        tf("Будет записано: папок с кадрами {} + {} JSON", &[&states, &states])
-                    };
-                    ui.label(egui::RichText::new(files).color(theme::p().text_weak));
-                },
-                |ui| d.preview.show(ui),
-            );
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if icons::button_text(ui, icons::EXPORT, tr("Экспортировать")).clicked() {
-                    go = true;
-                }
-                if ui.button(tr("Отмена")).clicked() {
-                    close = true;
-                }
+                        None => {
+                            ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
+                        }
+                    }
+                    ui.radio_value(&mut d.all, true, tf("Все ({})", &[&n_states]));
+                });
             });
+            widgets::row(ui, tr("Область"), |ui| {
+                ui.checkbox(&mut p.export_canvas, tr("по холсту"));
+            });
+            if !p.export_canvas {
+                widgets::row(ui, tr("Отступ"), |ui| {
+                    widgets::int(ui, &mut self.trim_padding, "", " px", 0..=64, 90.0);
+                });
+            }
+            ui.add_space(4.0);
+            let states = if d.all { n_states } else { 1 };
+            let files = if tab == 0 {
+                tf("Будет записано: {} PNG + {} JSON", &[&states, &states])
+            } else {
+                tf("Будет записано: папок с кадрами {} + {} JSON", &[&states, &states])
+            };
+            ui.label(egui::RichText::new(files).color(theme::p().text_weak));
         });
-        if go {
-            self.run_export(&d);
-        } else if !close && !ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.export_dialog = Some(d);
+        d.preview = preview;
+        let layout = if tab == 0 { ExportLayout::SpriteSheet } else { ExportLayout::Frames };
+        self.doc.project.export_layout = layout;
+        match action {
+            Some(uare_ui::export::Action::Export) => self.run_export(&d.dir.clone(), d.all),
+            Some(uare_ui::export::Action::Cancel) => {}
+            Some(uare_ui::export::Action::Browse) => {
+                let start = (!d.dir.is_empty()).then(|| PathBuf::from(&d.dir));
+                self.jobs.pick_export_dir(start.as_deref().or(self.doc.dir()));
+                self.export_dialog = Some(d);
+            }
+            None => self.export_dialog = Some(d),
         }
     }
 
@@ -565,6 +564,9 @@ impl App {
         }
         if on(&sc::EXPORT) {
             self.open_export();
+        }
+        if on(&sc::EXPORT_AGAIN) {
+            self.export_again();
         }
         // масштаб холста (не интерфейса)
         if on(&sc::ZOOM_IN) || on(&sc::ZOOM_IN_ALT) {
@@ -703,8 +705,11 @@ impl App {
                         self.textures.clear();
                     }
                     ui.separator();
-                    if menu::item(ui, tr("Экспорт…"), "Ctrl+E").clicked() {
+                    if menu::action(ui, true, tr("Экспорт…"), &sc::EXPORT).clicked() {
                         self.open_export();
+                    }
+                    if menu::action(ui, true, tr("Повторить экспорт"), &sc::EXPORT_AGAIN).clicked() {
+                        self.export_again();
                     }
                 });
                 ui.separator();
