@@ -1066,7 +1066,7 @@ impl eframe::App for App {
         let strip = float::strip(&ctx, "ukey-docks", strip_pos, &items, &mut self.dock_open);
         if let Some(i) = self.dock_open {
             let bottom = place.bottom.filter(|_| db.open).map_or(inner.bottom() - float::GAP, |b| b.top() - float::GAP);
-            float::popover(&ctx, "ukey-dock-pop", strip, DOCK_POPOVER_W, bottom, |ui| match i {
+            float::popover(&ctx, "ukey-dock-pop", i, strip, DOCK_POPOVER_W, bottom, |ui| match i {
                 0 => {
                     if let Some(id) = bend {
                         inspector::bend_section(ui, &mut self.doc, id);

@@ -277,10 +277,10 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
     }
 
     // центр вращения — общий для всех состояний, не анимируется
-    widgets::caption(ui, tr("Центр вращения"));
     let mut pivot = doc.project.rig.parts[id].pivot;
     let mut pchanged = false;
-    ui.horizontal(|ui| {
+    // поля — в колонке полей, как у «Масштаба» выше
+    row(ui, tr("Центр вращения"), |ui| {
         for (v, p) in [(&mut pivot.x, "X"), (&mut pivot.y, "Y")] {
             let r = num(ui, v, p, "", 0.5, 1);
             doc.track(&r);
