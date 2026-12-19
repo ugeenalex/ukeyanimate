@@ -980,7 +980,9 @@ impl eframe::App for App {
         if self.start.is_none() || self.has_work() {
             let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 });
             let infos = self.tab_infos();
-            let tab_action = egui::Panel::top("tabs").frame(strip).show(ui, |ui| tabs::bar(ui, &infos, self.active)).inner;
+            // над стартовым экраном ни одна вкладка не подсвечена
+            let active = self.start.is_none().then_some(self.active);
+            let tab_action = egui::Panel::top("tabs").frame(strip).show(ui, |ui| tabs::bar(ui, &infos, active)).inner;
             match tab_action {
                 Some(TabAction::Select(i)) => {
                     self.switch_to(i);
