@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use glam::Vec2;
 use std::collections::BTreeSet;
-use ukey_core::export::{export_state, ExportArea, ExportOptions, SpriteLib};
+use ukey_core::export::{export_state, frame_file, render_state_frames, sanitize, sheet, state_layout, ExportArea, ExportLayout, ExportOptions, SpriteLib};
 use ukey_core::project::resolve;
 
 use ukey_core::{History, KeyCopy, PartId, Project, State, Transform};
@@ -641,4 +641,39 @@ pub fn export_project(project: &Project, dir: Option<&Path>, out: &Path, only: O
         export_state(rig, si, project.fps, &lib, out, opts)?;
     }
     Ok(targets.len())
+}
+
+/// Предпросмотр экспорта: то же, что запишет [`export_project`], в уменьшенном размере.
+/// Работает со снимком проекта и библиотеки — зовётся из фонового потока.
+pub fn export_preview(project: &Project, lib: &SpriteLib, only: Option<usize>, opts: &ExportOptions) -> uare_ui::export::Output {
+    use uare_ui::export::{preview_scale, Rendered};
+    let rig = &project.rig;
+    let targets: Vec<usize> = only.map_or_else(|| (0..rig.states.len()).collect(), |i| vec![i]);
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+    for si in targets {
+        let state = &rig.states[si];
+        let layout = match state_layout(rig, si, lib, opts) {
+            Ok(l) => l,
+            Err(e) => {
+                errors.push(format!("{}: {e}", state.name));
+                continue;
+            }
+        };
+        let [w, h] = layout.image_size();
+        let frames = render_state_frames(rig, si, lib, &layout, opts.grid, preview_scale(w.max(h)));
+        let name = sanitize(&state.name);
+        let (file, images) = if opts.layout == ExportLayout::SpriteSheet {
+            (format!("{name}.png"), vec![sheet(&frames, layout.columns)])
+        } else {
+            let last = frame_file(&name, layout.frames - 1);
+            (format!("{name}/{} … {last}", frame_file(&name, 0)), frames)
+        };
+        let frames = images.iter().map(|img| egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw())).collect();
+        out.push(Rendered { name: file, size: [w, h], approx: false, frames, fps: project.fps as f32 });
+    }
+    if out.is_empty() && !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    Ok(out)
 }

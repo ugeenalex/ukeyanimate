@@ -630,7 +630,7 @@ pub enum ExportArea {
 }
 
 /// Раскладка результата.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ExportLayout {
     /// Все кадры одной сеткой в один PNG.
     #[default]
@@ -653,10 +653,29 @@ impl Default for ExportOptions {
     }
 }
 
-/// Экспорт состояния: `<name>.png` (сетка кадров) + `<name>.json`, опционально `<name>/<n>.png`.
-pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir: &Path, opts: &ExportOptions) -> Result<SheetMeta> {
-    let state = &rig.states[si];
-    let frames = state.length.max(1);
+/// Размер кадра, сетка листа и перевод мира в пиксели кадра для состояния.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StateLayout {
+    pub frames: u32,
+    pub frame_width: u32,
+    pub frame_height: u32,
+    /// Сетка листа спрайтов; у отдельных кадров — 1×1.
+    pub columns: u32,
+    pub rows: u32,
+    pub view: Affine2,
+}
+
+impl StateLayout {
+    /// Размер итогового PNG: лист целиком или один кадр.
+    #[must_use]
+    pub const fn image_size(&self) -> [u32; 2] {
+        [self.frame_width * self.columns, self.frame_height * self.rows]
+    }
+}
+
+/// Раскладка состояния `si` по настройкам экспорта.
+pub fn state_layout(rig: &Rig, si: usize, sprites: &SpriteLib, opts: &ExportOptions) -> Result<StateLayout> {
+    let frames = rig.states[si].length.max(1);
     let (fw, fh, view) = match opts.area {
         ExportArea::Trim { padding } => {
             let (min, max) = state_bounds(rig, Some(si), frames, sprites).context("в состоянии нет видимых спрайтов")?;
@@ -669,57 +688,84 @@ pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir
             (width, height, Affine2::from_translation(-min))
         }
     };
-
-    let sheet_mode = opts.layout == ExportLayout::SpriteSheet;
-    let (columns, rows) = if sheet_mode {
+    let (columns, rows) = if opts.layout == ExportLayout::SpriteSheet {
         let c = (frames as f32).sqrt().ceil() as u32;
         (c, frames.div_ceil(c))
     } else {
         (1, 1)
     };
-    let mut sheet = if sheet_mode { RgbaImage::new(fw * columns, fh * rows) } else { RgbaImage::new(1, 1) };
+    Ok(StateLayout { frames, frame_width: fw, frame_height: fh, columns, rows, view })
+}
 
+/// Кадры состояния в масштабе `scale` (1 — как в экспорте, меньше — для предпросмотра).
+pub fn render_state_frames(rig: &Rig, si: usize, sprites: &SpriteLib, layout: &StateLayout, grid: Vec2, scale: f32) -> Vec<RgbaImage> {
+    let state = &rig.states[si];
+    let px = |v: u32| ((v as f32 * scale).round() as u32).max(1);
+    let (w, h) = (px(layout.frame_width), px(layout.frame_height));
+    let view = Affine2::from_scale(Vec2::splat(scale)) * layout.view;
+    (0..layout.frames).map(|f| render_items(&rig.evaluate(Some(state), f as f32), sprites, view, w, h, grid)).collect()
+}
+
+/// Лист спрайтов из кадров: сетка `columns`, по строкам.
+#[must_use]
+pub fn sheet(frames: &[RgbaImage], columns: u32) -> RgbaImage {
+    let (fw, fh) = frames.first().map_or((1, 1), |f| (f.width(), f.height()));
+    let columns = columns.max(1);
+    let rows = (frames.len() as u32).div_ceil(columns).max(1);
+    let mut out = RgbaImage::new(fw * columns, fh * rows);
+    for (f, img) in frames.iter().enumerate() {
+        let f = f as u32;
+        image::imageops::overlay(&mut out, img, ((f % columns) * fw) as i64, ((f / columns) * fh) as i64);
+    }
+    out
+}
+
+/// Экспорт состояния: `<name>.png` (сетка кадров) + `<name>.json`, опционально `<name>/<n>.png`.
+pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir: &Path, opts: &ExportOptions) -> Result<SheetMeta> {
+    let state = &rig.states[si];
+    let layout = state_layout(rig, si, sprites, opts)?;
+    let sheet_mode = opts.layout == ExportLayout::SpriteSheet;
     let name = sanitize(&state.name);
     std::fs::create_dir_all(out_dir)?;
-    let frames_dir = out_dir.join(&name);
-    if !sheet_mode {
-        std::fs::create_dir_all(&frames_dir)?;
-    }
+    let frames = render_state_frames(rig, si, sprites, &layout, opts.grid, 1.0);
 
     let mut frame_files = Vec::new();
-    for f in 0..frames {
-        let items = rig.evaluate(Some(state), f as f32);
-        let img = render_items(&items, sprites, view, fw, fh, opts.grid);
-        if sheet_mode {
-            image::imageops::overlay(&mut sheet, &img, ((f % columns) * fw) as i64, ((f / columns) * fh) as i64);
-        } else {
-            // нумерация с 1, как в таймлайне
-            let file = format!("{name}_{:04}.png", f + 1);
+    let image_name = if sheet_mode {
+        let file = format!("{name}.png");
+        sheet(&frames, layout.columns).save(out_dir.join(&file)).context("не удалось сохранить лист спрайтов")?;
+        file
+    } else {
+        let frames_dir = out_dir.join(&name);
+        std::fs::create_dir_all(&frames_dir)?;
+        for (f, img) in frames.iter().enumerate() {
+            let file = frame_file(&name, f as u32);
             img.save(frames_dir.join(&file))?;
             frame_files.push(format!("{name}/{file}"));
         }
-    }
-
-    let image_name = if sheet_mode { format!("{name}.png") } else { String::new() };
-    if sheet_mode {
-        sheet.save(out_dir.join(&image_name)).context("не удалось сохранить лист спрайтов")?;
-    }
-    let origin = view.transform_point2(Vec2::ZERO);
+        String::new()
+    };
+    let origin = layout.view.transform_point2(Vec2::ZERO);
     let meta = SheetMeta {
         state: state.name.clone(),
         fps,
         looped: state.looped,
-        frame_count: frames,
-        frame_width: fw,
-        frame_height: fh,
-        columns,
-        rows,
+        frame_count: layout.frames,
+        frame_width: layout.frame_width,
+        frame_height: layout.frame_height,
+        columns: layout.columns,
+        rows: layout.rows,
         origin: [origin.x, origin.y],
         image: image_name,
         frames: frame_files,
     };
     std::fs::write(out_dir.join(format!("{name}.json")), serde_json::to_string_pretty(&meta)?)?;
     Ok(meta)
+}
+
+/// Имя файла кадра `f` (с нуля); в имени нумерация с 1, как в таймлайне.
+#[must_use]
+pub fn frame_file(name: &str, f: u32) -> String {
+    format!("{name}_{:04}.png", f + 1)
 }
 
 pub fn sanitize(name: &str) -> String {

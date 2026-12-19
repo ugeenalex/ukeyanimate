@@ -13,7 +13,7 @@ use crate::panels::viewport::{Onion, Viewport};
 use crate::preview::Preview;
 use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
 use crate::tabs::{self, Slot, Tab, TabAction, TabInfo};
-use crate::textures::TextureCache;
+use crate::textures::{used_sprites, TextureCache};
 use crate::widgets::menu::{self, Mark, MENU_W};
 use uare_ui::about::{About, AppInfo};
 use uare_ui::shortcuts::{self as sc, Shortcut};
@@ -48,6 +48,8 @@ struct ExportDialog {
     dir: String,
     /// Все состояния или только текущее.
     all: bool,
+    /// Что будет записано — рисуется в фоне при каждой смене настроек.
+    preview: uare_ui::export::Preview,
 }
 
 pub struct App {
@@ -350,7 +352,7 @@ impl App {
             return self.error(tr("Нет состояний для экспорта"));
         }
         let dir = self.doc.export_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-        self.export_dialog = Some(ExportDialog { dir, all: self.doc.state.is_none() });
+        self.export_dialog = Some(ExportDialog { dir, all: self.doc.state.is_none(), preview: uare_ui::export::Preview::default() });
     }
 
     fn run_export(&mut self, d: &ExportDialog) {
@@ -371,45 +373,66 @@ impl App {
         let (mut go, mut close) = (false, false);
         let state_name = self.doc.current_state().map(|s| s.name.clone());
         let n_states = self.doc.project.rig.states.len();
+        if state_name.is_none() {
+            d.all = true;
+        }
+        self.request_export_preview(&mut d);
         egui::Modal::new(egui::Id::unique("export-dialog")).show(ctx, |ui| {
-            ui.set_width(460.0);
-            widgets::fit_fields(ui);
             ui.label(egui::RichText::new(tr("Экспорт")).font(theme::title()));
             ui.add_space(6.0);
-            let p = &mut self.doc.project;
-            widgets::row(ui, tr("Формат"), |ui| {
-                ui.vertical(|ui| {
-                    ui.radio_value(&mut p.export_layout, ExportLayout::SpriteSheet, tr("Лист спрайтов (Sprite Sheet)"))
-                        .on_hover_text(tr("Все кадры одной сеткой в один PNG + JSON с размерами"));
-                    ui.radio_value(&mut p.export_layout, ExportLayout::Frames, tr("Отдельные кадры (PNG Sequence)"))
-                        .on_hover_text(tr("Каждый кадр — отдельный PNG в папке состояния + JSON"));
-                });
-            });
-            widgets::row(ui, tr("Состояния"), |ui| {
-                ui.vertical(|ui| {
-                    if let Some(name) = &state_name {
-                        ui.radio_value(&mut d.all, false, tf("Текущее: {}", &[&name]));
-                    } else {
-                        ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
-                        d.all = true;
+            uare_ui::export::columns(
+                ui,
+                |ui| {
+                    widgets::fit_fields(ui);
+                    let p = &mut self.doc.project;
+                    widgets::row(ui, tr("Формат"), |ui| {
+                        ui.vertical(|ui| {
+                            ui.radio_value(&mut p.export_layout, ExportLayout::SpriteSheet, tr("Лист спрайтов"))
+                                .on_hover_text(tr("Все кадры одной сеткой в один PNG + JSON с размерами"));
+                            ui.radio_value(&mut p.export_layout, ExportLayout::Frames, tr("Отдельные кадры"))
+                                .on_hover_text(tr("Каждый кадр — отдельный PNG в папке состояния + JSON"));
+                        });
+                    });
+                    widgets::row(ui, tr("Состояния"), |ui| {
+                        ui.vertical(|ui| {
+                            match &state_name {
+                                Some(name) => {
+                                    ui.radio_value(&mut d.all, false, tf("Текущее: {}", &[&name]));
+                                }
+                                None => {
+                                    ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
+                                }
+                            }
+                            ui.radio_value(&mut d.all, true, tf("Все ({})", &[&n_states]));
+                        });
+                    });
+                    widgets::row(ui, tr("Область"), |ui| {
+                        ui.checkbox(&mut p.export_canvas, tr("по холсту"));
+                    });
+                    if !p.export_canvas {
+                        widgets::row(ui, tr("Отступ"), |ui| {
+                            widgets::int(ui, &mut self.trim_padding, "", " px", 0..=64, 90.0);
+                        });
                     }
-                    ui.radio_value(&mut d.all, true, tf("Все ({})", &[&n_states]));
-                });
-            });
-            widgets::row(ui, tr("Область"), |ui| {
-                ui.checkbox(&mut p.export_canvas, tr("по холсту"));
-                if !p.export_canvas {
-                    widgets::int(ui, &mut self.trim_padding, tr("отступ"), " px", 0..=64, 110.0);
-                }
-            });
-            widgets::row(ui, tr("Папка"), |ui| {
-                let w = ui.available_width() - 40.0;
-                ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(&mut d.dir).hint_text(tr("путь к папке")));
-                if icons::button(ui, icons::FOLDER_OPEN, tr("Выбрать папку…")).clicked() {
-                    let start = (!d.dir.is_empty()).then(|| PathBuf::from(&d.dir));
-                    self.jobs.pick_export_dir(start.as_deref().or(self.doc.dir()));
-                }
-            });
+                    widgets::row(ui, tr("Папка"), |ui| {
+                        let w = ui.available_width() - 40.0;
+                        ui.add_sized([w, theme::ROW_H - 2.0], egui::TextEdit::singleline(&mut d.dir).hint_text(tr("путь к папке")));
+                        if icons::button(ui, icons::FOLDER_OPEN, tr("Выбрать папку…")).clicked() {
+                            let start = (!d.dir.is_empty()).then(|| PathBuf::from(&d.dir));
+                            self.jobs.pick_export_dir(start.as_deref().or(self.doc.dir()));
+                        }
+                    });
+                    ui.add_space(4.0);
+                    let states = if d.all { n_states } else { 1 };
+                    let files = if self.doc.project.export_layout == ExportLayout::SpriteSheet {
+                        tf("Будет записано: {} PNG + {} JSON", &[&states, &states])
+                    } else {
+                        tf("Будет записано: папок с кадрами {} + {} JSON", &[&states, &states])
+                    };
+                    ui.label(egui::RichText::new(files).color(theme::p().text_weak));
+                },
+                |ui| d.preview.show(ui),
+            );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if icons::button_text(ui, icons::EXPORT, tr("Экспортировать")).clicked() {
@@ -425,6 +448,28 @@ impl App {
         } else if !close && !ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.export_dialog = Some(d);
         }
+    }
+
+    /// Предпросмотр по текущим настройкам окна; тот же набор настроек повторно не рисуется.
+    fn request_export_preview(&mut self, d: &mut ExportDialog) {
+        let only = if d.all { None } else { self.doc.state };
+        let p = &self.doc.project;
+        let c = p.canvas;
+        let key = uare_ui::export::key(&(
+            self.doc.edits,
+            only,
+            p.export_layout,
+            p.export_canvas,
+            self.trim_padding,
+            [c.width, c.height, c.origin.x.to_bits(), c.origin.y.to_bits()],
+        ));
+        let opts = self.doc.export_options(self.trim_padding);
+        let (doc, textures) = (&self.doc, &mut self.textures);
+        d.preview.request(key, || {
+            let project = doc.project.clone();
+            let lib = textures.cpu_lib(doc.dir(), used_sprites(&project.rig)).clone();
+            Box::new(move || crate::document::export_preview(&project, &lib, only, &opts))
+        });
     }
 
     fn handle_job(&mut self, r: JobResult) {
@@ -637,6 +682,8 @@ impl App {
                 });
                 // на стартовом экране документа нет — команды над ним недоступны
                 ui.add_enabled_ui(work, |ui| {
+                    // во вложенном ui пункты меню иначе берут ширину по своему тексту
+                    ui.set_min_width(MENU_W);
                     if menu::item(ui, tr("Закрыть вкладку"), "Ctrl+W").clicked() {
                         self.close_tab(self.active);
                     }

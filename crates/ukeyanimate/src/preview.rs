@@ -55,7 +55,7 @@ impl Preview {
                 let k = (avail.x / s.x).min(avail.y / s.y).max(0.05);
                 let (rect, _) = ui.allocate_exact_size(s * k, egui::Sense::hover());
                 if self.checker {
-                    checkerboard(ui.painter(), rect);
+                    uare_ui::export::checkerboard(ui.painter(), rect);
                 } else {
                     ui.painter().rect_filled(rect, 0.0, theme::p().field);
                 }
@@ -108,19 +108,5 @@ impl Preview {
             None => self.tex = Some(ctx.load_texture("preview", color, egui::TextureOptions::LINEAR)),
         }
         self.size = [w, h];
-    }
-}
-
-fn checkerboard(painter: &egui::Painter, rect: egui::Rect) {
-    let cell = 10.0;
-    painter.rect_filled(rect, 0.0, egui::Color32::from_gray(200));
-    let (cols, rows) = ((rect.width() / cell).ceil() as i32, (rect.height() / cell).ceil() as i32);
-    for y in 0..rows {
-        for x in 0..cols {
-            if (x + y) % 2 == 0 {
-                let r = egui::Rect::from_min_size(rect.min + egui::vec2(x as f32 * cell, y as f32 * cell), egui::vec2(cell, cell)).intersect(rect);
-                painter.rect_filled(r, 0.0, egui::Color32::from_gray(160));
-            }
-        }
     }
 }
