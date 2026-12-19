@@ -119,12 +119,14 @@ impl App {
             start: None,
             blank: false,
         };
-        if open.is_empty() {
-            app.blank = true;
-            app.open_start();
-        }
+        // первый открытый файл встанет на место заглушки
+        app.blank = true;
         for p in open {
             app.open_path(p);
+        }
+        // без файлов (или ни один не открылся) — стартовый экран
+        if app.blank {
+            app.open_start();
         }
         app
     }
