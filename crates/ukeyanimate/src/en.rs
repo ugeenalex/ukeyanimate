@@ -52,8 +52,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Сбросить камеру", "Reset camera"),
     ("Закрепить направляющие", "Lock guides"),
     (
-        "К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки",
-        "To guides, canvas edges and center, and the 0,0 point. Hold Alt while dragging to skip snapping",
+        "Что именно притягивает — в разделе «Привязка» панели «Свойства». Alt при перетаскивании — временно без привязки",
+        "What snaps is set in the Snapping section of the Properties panel. Hold Alt while dragging to skip snapping",
     ),
     ("Удалить все направляющие", "Remove all guides"),
     ("Настройки", "Settings"),
@@ -127,9 +127,15 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Расстояние", "Distance"),
     ("Куда падает тень (Shift — шаг 15°)", "Where the shadow falls (Shift — 15° steps)"),
     // свойства
-    ("Инструмент выделения", "Selection tool"),
     ("Привязка", "Snapping"),
-    ("Привязка к направляющим и холсту", "Snap to guides and canvas"),
+    ("К направляющим", "To guides"),
+    ("К холсту", "To canvas"),
+    ("К краям и центру холста и к точке 0,0", "To canvas edges and center and to the 0,0 point"),
+    ("К другим частям", "To other parts"),
+    ("К углам, центрам и точкам вращения других частей", "To corners, centers and pivots of other parts"),
+    ("К пикселям", "To pixels"),
+    ("Позиция и точка вращения встают на целые пиксели", "Position and pivot land on whole pixels"),
+    ("Привязка (Ctrl+Shift+;). Alt при перетаскивании — временно без привязки", "Snapping (Ctrl+Shift+;). Hold Alt while dragging to skip snapping"),
     ("Выделено частей: {}", "Parts selected: {}"),
     (
         "Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.",

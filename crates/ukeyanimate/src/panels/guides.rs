@@ -24,12 +24,33 @@ pub struct ViewSettings {
     pub rulers: bool,
     pub guides: bool,
     pub lock_guides: bool,
+    /// Привязка вообще (Ctrl+Shift+;); к чему именно — в `snap_to`.
     pub snap: bool,
+    pub snap_to: SnapTo,
 }
 
 impl Default for ViewSettings {
     fn default() -> Self {
-        Self { rulers: true, guides: true, lock_guides: false, snap: true }
+        Self { rulers: true, guides: true, lock_guides: false, snap: true, snap_to: SnapTo::default() }
+    }
+}
+
+/// Типы привязки — тумблеры в разделе «Привязка».
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapTo {
+    /// К направляющим (если они видны).
+    pub guides: bool,
+    /// К краям и центру холста и к точке 0,0.
+    pub canvas: bool,
+    /// К углам, центрам и точкам вращения других частей.
+    pub parts: bool,
+    /// К целым пикселям — по оси, где не сработала другая привязка.
+    pub pixels: bool,
+}
+
+impl Default for SnapTo {
+    fn default() -> Self {
+        Self { guides: true, canvas: true, parts: false, pixels: false }
     }
 }
 
@@ -39,33 +60,50 @@ pub struct SnapTargets {
     pub ys: Vec<f32>,
     /// Допуск в мировых единицах.
     pub tol: f32,
+    /// Довести до целого пикселя, если по оси нет другой цели.
+    pub pixels: bool,
 }
 
 impl SnapTargets {
-    pub fn new(guides: &Guides, canvas_min: Vec2, canvas_size: Vec2, zoom: f32, with_guides: bool) -> Self {
-        let mut xs = vec![0.0, canvas_min.x, canvas_min.x + canvas_size.x, canvas_min.x + canvas_size.x * 0.5];
-        let mut ys = vec![0.0, canvas_min.y, canvas_min.y + canvas_size.y, canvas_min.y + canvas_size.y * 0.5];
-        if with_guides {
+    /// `parts` — точки других частей (углы, центры, точки вращения) на старте жеста.
+    pub fn new(guides: &Guides, canvas_min: Vec2, canvas_size: Vec2, zoom: f32, guides_visible: bool, to: SnapTo, parts: &[Vec2]) -> Self {
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
+        if to.canvas {
+            xs.extend([0.0, canvas_min.x, canvas_min.x + canvas_size.x, canvas_min.x + canvas_size.x * 0.5]);
+            ys.extend([0.0, canvas_min.y, canvas_min.y + canvas_size.y, canvas_min.y + canvas_size.y * 0.5]);
+        }
+        if to.guides && guides_visible {
             xs.extend(&guides.vertical);
             ys.extend(&guides.horizontal);
         }
-        Self { xs, ys, tol: SNAP_PX / zoom }
+        if to.parts {
+            xs.extend(parts.iter().map(|p| p.x));
+            ys.extend(parts.iter().map(|p| p.y));
+        }
+        Self { xs, ys, tol: SNAP_PX / zoom, pixels: to.pixels }
     }
 
     fn nearest(targets: &[f32], v: f32, tol: f32) -> Option<f32> {
         targets.iter().map(|t| t - v).filter(|d| d.abs() <= tol).min_by(|a, b| a.abs().total_cmp(&b.abs()))
     }
 
-    /// Поправка к сдвигу: ближайшая по каждой оси пара «точка — цель».
+    /// Поправка к сдвигу: ближайшая по каждой оси пара «точка — цель»; если цели нет, а включена
+    /// привязка к пикселям, первая точка доводится до целого пикселя.
     pub fn correction(&self, points: &[Vec2]) -> Vec2 {
-        let best = |coord: fn(&Vec2) -> f32, targets: &[f32]| {
-            points.iter().filter_map(|p| Self::nearest(targets, coord(p), self.tol)).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(0.0)
-        };
-        Vec2::new(best(|p| p.x, &self.xs), best(|p| p.y, &self.ys))
+        self.correction_with(points, self.pixels)
     }
 
+    fn correction_with(&self, points: &[Vec2], pixels: bool) -> Vec2 {
+        let best = |coord: fn(&Vec2) -> f32, targets: &[f32]| {
+            points.iter().filter_map(|p| Self::nearest(targets, coord(p), self.tol)).min_by(|a, b| a.abs().total_cmp(&b.abs()))
+        };
+        let pixel = |coord: fn(&Vec2) -> f32| if pixels { points.first().map_or(0.0, |p| coord(p).round() - coord(p)) } else { 0.0 };
+        Vec2::new(best(|p| p.x, &self.xs).unwrap_or_else(|| pixel(|p| p.x)), best(|p| p.y, &self.ys).unwrap_or_else(|| pixel(|p| p.y)))
+    }
+
+    /// Точка к целям привязки, без доводки до пикселя (её делает вызывающий в своих координатах).
     pub fn snap_point(&self, p: Vec2) -> Vec2 {
-        p + self.correction(&[p])
+        p + self.correction_with(&[p], false)
     }
 }
 

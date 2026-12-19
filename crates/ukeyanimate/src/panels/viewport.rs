@@ -58,6 +58,8 @@ struct Gesture {
     targets: Vec<Target>,
     /// Точки основной части в мире на старте (углы, центр, pivot) — для привязки.
     snap_points: Vec<Vec2>,
+    /// Точки остальных частей (не двигаемых вместе с выделением) — цели привязки «к другим частям».
+    other_points: Vec<Vec2>,
 }
 
 /// Жест с точкой изгиба: в эталоне точка двигается, в состоянии — сгибает картинку.
@@ -731,8 +733,9 @@ impl Viewport {
             if resp.dragged_by(egui::PointerButton::Primary) {
                 if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                     let c = doc.project.canvas;
-                    let snap = (self.settings.snap && !mods.alt)
-                        .then(|| SnapTargets::new(&doc.project.guides, c.world_min(), c.size(), self.zoom, self.settings.guides));
+                    let vs = &self.settings;
+                    let snap = (vs.snap && !mods.alt)
+                        .then(|| SnapTargets::new(&doc.project.guides, c.world_min(), c.size(), self.zoom, vs.guides, vs.snap_to, &g.other_points));
                     apply_gesture(doc, g, ptr_world(p), mods.shift, mods.ctrl, snap.as_ref());
                 }
             }
@@ -778,8 +781,10 @@ impl Viewport {
             .collect();
         snap_points.push(world.transform_point2(pivot_img));
 
-        let targets = if grab == Grab::Pivot { Vec::new() } else { doc.selected_roots().into_iter().map(target).collect() };
-        self.gesture = Some(Gesture { grab, primary: target(id), pivot_world: world.transform_point2(pivot_img), ptr_start: w, targets, snap_points });
+        let targets: Vec<Target> = if grab == Grab::Pivot { Vec::new() } else { doc.selected_roots().into_iter().map(target).collect() };
+        let other_points = if self.settings.snap_to.parts { other_points(doc, tex, ctx, id, &targets) } else { Vec::new() };
+        self.gesture =
+            Some(Gesture { grab, primary: target(id), pivot_world: world.transform_point2(pivot_img), ptr_start: w, targets, snap_points, other_points });
     }
 }
 
@@ -851,10 +856,37 @@ fn apply_gesture(doc: &mut Document, g: &Gesture, w: Vec2, shift: bool, ctrl: bo
             let rig = &doc.project.rig;
             let world = rig.world(p.part, doc.current_state(), doc.frame as f32);
             let local = world.inverse().transform_point2(w);
-            let local = if ctrl { local.round() } else { local };
+            // Ctrl или привязка к пикселям — точка вращения на целом пикселе изображения
+            let local = if ctrl || snap.is_some_and(|s| s.pixels) { local.round() } else { local };
             doc.set_pivot(p.part, local);
         }
     }
+}
+
+/// Углы, центры и точки вращения видимых частей, которые не двигаются вместе с жестом:
+/// не сама часть `id`, не двигаемые корни и не их потомки.
+fn other_points(doc: &Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartId, targets: &[Target]) -> Vec<Vec2> {
+    let rig = &doc.project.rig;
+    let moving = |mut part: PartId| loop {
+        if part == id || targets.iter().any(|t| t.part == part) {
+            return true;
+        }
+        match rig.parts[part].parent {
+            Some(p) => part = p,
+            None => return false,
+        }
+    };
+    let mut out = Vec::new();
+    for it in rig.evaluate(doc.current_state(), doc.frame as f32) {
+        if moving(it.part) {
+            continue;
+        }
+        if let Some(size) = tex.size(ctx, doc.dir(), it.sprite) {
+            out.extend([Vec2::ZERO, Vec2::new(size.x, 0.0), size, Vec2::new(0.0, size.y), size * 0.5].map(|c| it.world.transform_point2(c)));
+        }
+        out.push(it.world.transform_point2(rig.parts[it.part].pivot));
+    }
+    out
 }
 
 /// Верхняя часть под курсором (по прямоугольнику спрайта).

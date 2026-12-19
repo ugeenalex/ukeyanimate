@@ -33,16 +33,6 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
     let ctx = ui.ctx().clone();
     widgets::fit_fields(ui);
 
-    widgets::card(
-        ui,
-        "sec-tool",
-        tr("Инструмент выделения"),
-        |_| {},
-        |ui| {
-            widgets::switch_row(ui, tr("Привязка к направляющим и холсту"), &mut view.snap);
-        },
-    );
-
     // показываем свойства одного объекта: части, если выбрана одна; иначе — состояния
     let n = doc.selection.len();
     let part = doc.selected.filter(|id| n == 1 && doc.project.rig.parts.contains_key(*id));
@@ -86,6 +76,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
     }
     if n >= 1 {
         align_section(ui, doc, tex, &ctx, st);
+        snap_section(ui, view);
         return action;
     }
     // части не выбраны — свойства состояния или эталона
@@ -133,7 +124,30 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
             },
         );
     }
+    snap_section(ui, view);
     action
+}
+
+/// «Привязка»: в заголовке — общий тумблер (Ctrl+Shift+;), ниже — к чему привязывать.
+fn snap_section(ui: &mut egui::Ui, view: &mut ViewSettings) {
+    let on = view.snap;
+    widgets::card(
+        ui,
+        "sec-snap",
+        tr("Привязка"),
+        |ui| {
+            widgets::switch(ui, &mut view.snap).on_hover_text(tr("Привязка (Ctrl+Shift+;). Alt при перетаскивании — временно без привязки"));
+        },
+        |ui| {
+            ui.add_enabled_ui(on, |ui| {
+                let to = &mut view.snap_to;
+                widgets::switch_row(ui, tr("К направляющим"), &mut to.guides);
+                widgets::switch_row(ui, tr("К холсту"), &mut to.canvas).on_hover_text(tr("К краям и центру холста и к точке 0,0"));
+                widgets::switch_row(ui, tr("К другим частям"), &mut to.parts).on_hover_text(tr("К углам, центрам и точкам вращения других частей"));
+                widgets::switch_row(ui, tr("К пикселям"), &mut to.pixels).on_hover_text(tr("Позиция и точка вращения встают на целые пиксели"));
+            });
+        },
+    );
 }
 
 /// Настройки проекта — внизу правой колонки, видны всегда.

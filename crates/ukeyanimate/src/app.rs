@@ -772,7 +772,7 @@ impl App {
                     menu::check(ui, &mut s.guides, tr("Направляющие"), "Ctrl+;");
                     menu::check(ui, &mut s.lock_guides, tr("Закрепить направляющие"), "");
                     menu::check(ui, &mut s.snap, tr("Привязка"), "Ctrl+Shift+;")
-                        .on_hover_text(tr("К направляющим, краям и центру холста, точке 0,0. Alt при перетаскивании — временно без привязки"));
+                        .on_hover_text(tr("Что именно притягивает — в разделе «Привязка» панели «Свойства». Alt при перетаскивании — временно без привязки"));
                     ui.separator();
                     if menu::row(ui, true, Mark::Space, tr("Удалить все направляющие"), "").clicked() {
                         self.doc.project.guides = Default::default();
