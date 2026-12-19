@@ -43,7 +43,7 @@ impl Preview {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(tf("{}×{} · кадр {}", &[&(self.size[0]), &(self.size[1]), &(doc.frame + 1)])).color(theme::p().text_weak));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.checkbox(&mut self.checker, tr("шахматка"));
+                        ui.add(uare_ui::controls::Switch::new(&mut self.checker, tr("шахматка")));
                     });
                 });
                 let avail = ui.available_size();

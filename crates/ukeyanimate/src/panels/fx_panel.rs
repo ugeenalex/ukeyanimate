@@ -1,5 +1,5 @@
 //! Панель эффектов слоя (как стили слоя в Photoshop): в эталоне занимает место сетки кадров.
-//! Слева — список эффектов с галочками, справа — настройки выбранного.
+//! Слева — список эффектов с переключателями, справа — настройки выбранного.
 
 use egui::{Color32, Rect, Sense, Ui};
 use glam::Vec2;
@@ -25,6 +25,18 @@ fn label(tab: FxTab) -> &'static str {
         FxTab::Gradient => tr("Градиентная прозрачность"),
         FxTab::Shadow => tr("Тень"),
         FxTab::Outline => tr("Контур"),
+    }
+}
+
+/// Пояснение к эффекту — в подсказке «?» рядом с названием.
+fn hint(tab: FxTab) -> Option<&'static str> {
+    match tab {
+        FxTab::Blur => Some(tr("Действует и на вложенные слои; анимируется ключами в состояниях")),
+        FxTab::Pixelate => Some(tr("Сетка — от угла холста, общая для всех слоёв; анимируется ключами в состояниях")),
+        FxTab::Gradient => Some(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте.")),
+        FxTab::Shadow => Some(tr("Тень слоя вместе с содержимым")),
+        FxTab::Outline => Some(tr("Обводка по силуэту слоя вместе с содержимым")),
+        _ => None,
     }
 }
 
@@ -94,15 +106,15 @@ pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
             } else {
                 Color32::TRANSPARENT
             };
-            ui.painter().rect_filled(r, 4.0, bg);
-            // галочка — отдельный виджет поверх строки
+            ui.painter().rect_filled(r, f32::from(theme::RADIUS), bg);
+            // переключатель — отдельный виджет поверх строки
             let mut cb = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(Rect::from_min_size(r.min + egui::vec2(6.0, 0.0), egui::vec2(24.0, r.height())))
+                    .max_rect(Rect::from_min_size(r.min + egui::vec2(6.0, 0.0), egui::vec2(36.0, r.height())))
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             let mut checked = on;
-            if cb.checkbox(&mut checked, "").changed() {
+            if widgets::switch(&mut cb, &mut checked).changed() {
                 doc.checkpoint();
                 // первое включение градиента — сразу разумные точки по размеру спрайта
                 let fresh = ukey_core::GradientMask { on: false, ..e.gradient } == ukey_core::GradientMask::default();
@@ -115,7 +127,7 @@ pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
                 doc.fx_tab = tab;
             }
             let color = if on { theme::p().text } else { theme::p().text_weak };
-            ui.painter().text(r.left_center() + egui::vec2(34.0, 0.0), egui::Align2::LEFT_CENTER, label(tab), theme::body(), color);
+            ui.painter().text(r.left_center() + egui::vec2(46.0, 0.0), egui::Align2::LEFT_CENTER, label(tab), theme::body(), color);
             if resp.clicked() {
                 doc.fx_tab = tab;
             }
@@ -123,7 +135,7 @@ pub fn ui(ui: &mut Ui, rect: Rect, doc: &mut Document, tex: &mut TextureCache) {
     });
 
     // настройки выбранного
-    ui.painter().rect_filled(settings_rect, 6.0, theme::p().panel);
+    ui.painter().rect_filled(settings_rect, f32::from(theme::CARD_RADIUS), theme::p().card);
     let mut set = ui.new_child(egui::UiBuilder::new().max_rect(settings_rect.shrink(8.0)));
     egui::ScrollArea::vertical().id_salt("fx-settings").auto_shrink([false, false]).show(&mut set, |ui| {
         settings(ui, doc, tex, id);
@@ -134,9 +146,14 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
     widgets::fit_fields(ui);
     let tab = doc.fx_tab;
     let mut e = doc.project.rig.parts[id].effect;
-    ui.label(egui::RichText::new(label(tab)).font(theme::title()));
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(label(tab)).font(theme::title()));
+        if let Some(h) = hint(tab) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::help(ui, h));
+        }
+    });
     if !enabled(&e, tab) {
-        ui.label(egui::RichText::new(tr("Эффект выключен — включите галочкой слева")).color(theme::p().text_weak));
+        ui.label(egui::RichText::new(tr("Эффект выключен — включите переключателем слева")).color(theme::p().text_weak));
     }
     ui.add_space(4.0);
     let mut changed = false;
@@ -160,13 +177,11 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             });
         }
         FxTab::Blur => {
-            ui.label(egui::RichText::new(tr("Действует и на вложенные слои; анимируется ключами в состояниях")).color(theme::p().text_weak));
             let r = row(ui, tr("Радиус"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, slider_w));
             doc.track(&r);
             changed |= r.changed();
         }
         FxTab::Pixelate => {
-            ui.label(egui::RichText::new(tr("Сетка — от угла холста, общая для всех слоёв; анимируется ключами в состояниях")).color(theme::p().text_weak));
             let r = row(ui, tr("Размер пикселя"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0, slider_w));
             doc.track(&r);
             if r.changed() {
@@ -175,7 +190,6 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             }
         }
         FxTab::Gradient => {
-            ui.label(egui::RichText::new(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте.")).color(theme::p().text_weak));
             row(ui, tr("Направление"), |ui| {
                 let dirs = [
                     (Vec2::Y, icons::ARROW_DOWN, tr("Сверху вниз")),
@@ -198,7 +212,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.gradient.affect_children || !has_sprite;
                 let r = ui
-                    .add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("тоже затухают")))
+                    .add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже затухают")))
                     .on_hover_text(tr("У папки маска всегда действует на всё содержимое"));
                 if r.changed() {
                     doc.checkpoint();
@@ -218,7 +232,6 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             }
         }
         FxTab::Shadow => {
-            ui.label(egui::RichText::new(tr("Тень слоя вместе с содержимым")).color(theme::p().text_weak));
             pct(ui, tr("Непрозрачность"), &mut e.shadow.opacity, 0.0, 100.0, doc);
             row(ui, tr("Цвет"), |ui| {
                 let r = ui.color_edit_button_srgb(&mut e.shadow.color);
@@ -244,7 +257,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.shadow.children || !has_sprite;
                 let r = ui
-                    .add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("тоже отбрасывают")))
+                    .add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже отбрасывают")))
                     .on_hover_text(tr("Выключите, чтобы тень была только от самого слоя. У папки тень всегда от содержимого"));
                 if r.changed() {
                     doc.checkpoint();
@@ -254,7 +267,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             });
             row(ui, tr("Обрезка"), |ui| {
                 let r = ui
-                    .checkbox(&mut e.shadow.clip, tr("по слоям ниже"))
+                    .add(widgets::Switch::new(&mut e.shadow.clip, tr("по слоям ниже")))
                     .on_hover_text(tr("Тень видна только поверх того, что нарисовано под ней (ниже по Z), за краем — пропадает"));
                 if r.changed() {
                     doc.checkpoint();
@@ -268,7 +281,6 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             }
         }
         FxTab::Outline => {
-            ui.label(egui::RichText::new(tr("Обводка по силуэту слоя вместе с содержимым")).color(theme::p().text_weak));
             row(ui, tr("Цвет"), |ui| {
                 let r = ui.color_edit_button_srgb(&mut e.outline.color);
                 if r.clicked() {
@@ -280,20 +292,17 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             doc.track(&r);
             changed |= r.changed();
             row(ui, tr("Положение"), |ui| {
-                for (pos, name) in [(OutlinePos::Outside, tr("Снаружи")), (OutlinePos::Center, tr("Посередине")), (OutlinePos::Inside, tr("Внутри"))]
-                {
-                    if ui.selectable_label(e.outline.position == pos, name).clicked() && e.outline.position != pos {
-                        doc.checkpoint();
-                        e.outline.position = pos;
-                        changed = true;
-                    }
+                let opts = [(OutlinePos::Outside, tr("Снаружи")), (OutlinePos::Center, tr("Посередине")), (OutlinePos::Inside, tr("Внутри"))];
+                if widgets::segmented(ui, &mut e.outline.position, &opts).changed() {
+                    doc.checkpoint();
+                    changed = true;
                 }
             });
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.outline.children || !has_sprite;
                 let r = ui
-                    .add_enabled(has_sprite, egui::Checkbox::new(&mut v, tr("входят в силуэт")))
+                    .add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("входят в силуэт")))
                     .on_hover_text(tr("Выключите, чтобы обвести только сам слой. У папки контур всегда по содержимому"));
                 if r.changed() {
                     doc.checkpoint();

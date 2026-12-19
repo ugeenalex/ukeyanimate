@@ -405,20 +405,15 @@ impl App {
             ui.add_space(6.0);
             let p = &mut self.doc.project;
             widgets::row(ui, tr("Состояния"), |ui| {
-                ui.vertical(|ui| {
-                    match &state_name {
-                        Some(name) => {
-                            ui.radio_value(&mut d.all, false, tf("Текущее: {}", &[&name]));
-                        }
-                        None => {
-                            ui.add_enabled(false, egui::RadioButton::new(false, tr("Текущее (не выбрано)")));
-                        }
-                    }
-                    ui.radio_value(&mut d.all, true, tf("Все ({})", &[&n_states]));
-                });
+                let current = match &state_name {
+                    Some(name) => tf("Текущее: {}", &[&name]),
+                    None => tr("Текущее (не выбрано)").to_owned(),
+                };
+                let all = tf("Все ({})", &[&n_states]);
+                widgets::segmented_with(ui, &mut d.all, &[(false, &current, state_name.is_some()), (true, &all, true)]);
             });
             widgets::row(ui, tr("Область"), |ui| {
-                ui.checkbox(&mut p.export_canvas, tr("по холсту"));
+                ui.add(widgets::Switch::new(&mut p.export_canvas, tr("по холсту")));
             });
             if !p.export_canvas {
                 widgets::row(ui, tr("Отступ"), |ui| {
@@ -1011,7 +1006,7 @@ impl eframe::App for App {
 
         let mut i_action = None;
         // ширина задаётся панелью, а не содержимым: она не «скачет» при смене выделения
-        egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 60.0).min_size(280.0).show(ui, |ui| {
+        egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 90.0).min_size(300.0).show(ui, |ui| {
             widgets::panel_header(ui, tr("Свойства"));
             egui::Panel::bottom("project-settings")
                 .frame(egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))

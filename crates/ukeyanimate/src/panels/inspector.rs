@@ -33,30 +33,50 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
     let ctx = ui.ctx().clone();
     widgets::fit_fields(ui);
 
-    widgets::section(ui, "sec-tool", tr("Инструмент выделения"), |ui| {
-        row(ui, tr("Привязка"), |ui| ui.checkbox(&mut view.snap, tr("к направляющим и холсту")));
-    });
+    widgets::card(
+        ui,
+        "sec-tool",
+        tr("Инструмент выделения"),
+        |_| {},
+        |ui| {
+            widgets::switch_row(ui, tr("Привязка к направляющим и холсту"), &mut view.snap);
+        },
+    );
 
     // показываем свойства одного объекта: части, если выбрана одна; иначе — состояния
     let n = doc.selection.len();
     let part = doc.selected.filter(|id| n == 1 && doc.project.rig.parts.contains_key(*id));
     if n > 1 {
-        widgets::section(ui, "sec-multi", &tf("Выделено частей: {}", &[&n]), |ui| {
-            ui.label(egui::RichText::new(tr("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.")).color(theme::p().text_weak));
-        });
+        widgets::card(
+            ui,
+            "sec-multi",
+            &tf("Выделено частей: {}", &[&n]),
+            |_| {},
+            |ui| {
+                ui.label(
+                    egui::RichText::new(tr("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.")).color(theme::p().text_weak),
+                );
+            },
+        );
     } else if let Some(id) = part {
         let title = tf("Часть: {}", &[&(doc.project.rig.parts[id].name)]);
-        widgets::section(ui, "sec-part", &title, |ui| {
-            let mut name = doc.project.rig.parts[id].name.clone();
-            let r = row(ui, tr("Имя"), |ui| widgets::text(ui, &mut name, tr("имя части")));
-            doc.track(&r);
-            if r.changed() {
-                doc.project.rig.parts[id].name = name;
-            }
-            sprite_rows(ui, doc, tex, &ctx, id, &mut action);
-            transform_rows(ui, doc, tex, &ctx, id, st);
-            misc_rows(ui, doc, id);
-        });
+        widgets::card(
+            ui,
+            "sec-part",
+            &title,
+            |_| {},
+            |ui| {
+                let mut name = doc.project.rig.parts[id].name.clone();
+                let r = row(ui, tr("Имя"), |ui| widgets::text(ui, &mut name, tr("имя части")));
+                doc.track(&r);
+                if r.changed() {
+                    doc.project.rig.parts[id].name = name;
+                }
+                sprite_rows(ui, doc, tex, &ctx, id, &mut action);
+                transform_rows(ui, doc, tex, &ctx, id, st);
+                misc_rows(ui, doc, id);
+            },
+        );
         bend_section(ui, doc, id);
         if doc.state.is_some() {
             effects_section(ui, doc, id);
@@ -71,32 +91,47 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
     // части не выбраны — свойства состояния или эталона
     if let Some(si) = doc.state {
         let title = tf("Состояние: {}", &[&(doc.project.rig.states[si].name)]);
-        widgets::section(ui, "sec-state", &title, |ui| {
-            let mut name = doc.project.rig.states[si].name.clone();
-            let r = row(ui, tr("Имя"), |ui| widgets::text(ui, &mut name, tr("имя состояния")));
-            doc.track(&r);
-            if r.changed() {
-                doc.project.rig.states[si].name = name;
-            }
-            let mut looped = doc.project.rig.states[si].looped;
-            if row(ui, tr("Повтор"), |ui| ui.checkbox(&mut looped, tr("цикл"))).changed() {
-                doc.checkpoint();
-                doc.project.rig.states[si].looped = looped;
-            }
-            let mut len = doc.project.rig.states[si].length;
-            let r = row(ui, tr("Длина"), |ui| widgets::int(ui, &mut len, "", tr(" кадр."), 1..=crate::document::MAX_FRAME, widgets::field_w(ui) * 1.4));
-            doc.track(&r);
-            if r.changed() {
-                doc.project.rig.states[si].length = len;
-            }
-            ui.label(egui::RichText::new(tr("Правки позы ставят ключ на текущий кадр (автоключ)")).color(theme::p().text_weak));
-        });
+        widgets::card(
+            ui,
+            "sec-state",
+            &title,
+            |ui| {
+                widgets::help(ui, tr("Правки позы ставят ключ на текущий кадр (автоключ)"));
+            },
+            |ui| {
+                let mut name = doc.project.rig.states[si].name.clone();
+                let r = row(ui, tr("Имя"), |ui| widgets::text(ui, &mut name, tr("имя состояния")));
+                doc.track(&r);
+                if r.changed() {
+                    doc.project.rig.states[si].name = name;
+                }
+                let mut looped = doc.project.rig.states[si].looped;
+                if row(ui, tr("Повтор"), |ui| ui.add(widgets::Switch::new(&mut looped, tr("цикл")))).changed() {
+                    doc.checkpoint();
+                    doc.project.rig.states[si].looped = looped;
+                }
+                let mut len = doc.project.rig.states[si].length;
+                let r =
+                    row(ui, tr("Длина"), |ui| widgets::int(ui, &mut len, "", tr(" кадр."), 1..=crate::document::MAX_FRAME, widgets::field_w(ui) * 1.4));
+                doc.track(&r);
+                if r.changed() {
+                    doc.project.rig.states[si].length = len;
+                }
+            },
+        );
     } else {
-        widgets::section(ui, "sec-base", tr("Эталон"), |ui| {
-            ui.label(
-                egui::RichText::new(tr("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства.")).color(theme::p().text_weak),
-            );
-        });
+        widgets::card(
+            ui,
+            "sec-base",
+            tr("Эталон"),
+            |_| {},
+            |ui| {
+                ui.label(
+                    egui::RichText::new(tr("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства."))
+                        .color(theme::p().text_weak),
+                );
+            },
+        );
     }
     action
 }
@@ -104,7 +139,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, view: &
 /// Настройки проекта — внизу правой колонки, видны всегда.
 pub fn project_panel(ui: &mut egui::Ui, doc: &mut Document) {
     widgets::fit_fields(ui);
-    widgets::section(ui, "sec-project", tr("Настройки проекта"), |ui| project_rows(ui, doc));
+    widgets::card(ui, "sec-project", tr("Настройки проекта"), |_| {}, |ui| project_rows(ui, doc));
 }
 
 fn sprite_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartId, action: &mut Option<InspectorAction>) {
@@ -241,7 +276,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             doc.track(&r);
             pchanged |= r.changed();
         }
-        if ui.add_enabled(size.is_some(), egui::Button::new(tr("Сброс"))).on_hover_text(tr("В центр изображения")).clicked() {
+        if icons::enabled_button(ui, size.is_some(), icons::RESET, tr("Сбросить в центр изображения")).clicked() {
             doc.checkpoint();
             if let Some(sz) = size {
                 pivot = sz * 0.5;
@@ -279,14 +314,14 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
 
     if doc.state.is_none() && doc.project.rig.parts[id].sprite.is_some() {
         let mut mask = doc.project.rig.parts[id].mask;
-        let r = row(ui, tr("Маска"), |ui| ui.checkbox(&mut mask, tr("обрезает вложенные слои")));
+        let r = widgets::switch_row(ui, tr("Маска для вложенных слоёв"), &mut mask).on_hover_text(tr("Обрезает вложенные слои по своей форме"));
         if r.changed() {
             doc.checkpoint();
             doc.project.rig.parts[id].mask = mask;
             doc.touch();
         }
     }
-    let vis = row(ui, tr("Видимость"), |ui| ui.checkbox(&mut visible, ""));
+    let vis = row(ui, tr("Видимость"), |ui| ui.add(widgets::Switch::new(&mut visible, "")));
     let zr = row(ui, tr("Z-порядок"), |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, widgets::field_w(ui)));
     doc.track(&zr);
     if vis.changed() {
@@ -346,8 +381,8 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
             }
         }
     });
-    let r =
-        row(ui, tr("Экспорт"), |ui| ui.checkbox(&mut export_canvas, tr("по холсту"))).on_hover_text(tr("Выкл. — кадр обрезается по содержимому всех кадров"));
+    let r = row(ui, tr("Экспорт"), |ui| ui.add(widgets::Switch::new(&mut export_canvas, tr("по холсту"))))
+        .on_hover_text(tr("Выкл. — кадр обрезается по содержимому всех кадров"));
     if r.changed() {
         doc.checkpoint();
         changed = true;
@@ -363,57 +398,63 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
 }
 
 fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, st: &mut InspectorState) {
-    widgets::section(ui, "sec-align", tr("Выравнивание"), |ui| {
-        row(ui, tr("Относительно"), |ui| {
-            egui::ComboBox::from_id_salt("align-to").width(160.0).selected_text(st.align_to.label()).show_ui(ui, |ui| {
-                for t in AlignTo::ALL {
-                    ui.selectable_value(&mut st.align_to, t, t.label());
+    widgets::card(
+        ui,
+        "sec-align",
+        tr("Выравнивание"),
+        |_| {},
+        |ui| {
+            row(ui, tr("Относительно"), |ui| {
+                egui::ComboBox::from_id_salt("align-to").width(160.0).selected_text(st.align_to.label()).show_ui(ui, |ui| {
+                    for t in AlignTo::ALL {
+                        ui.selectable_value(&mut st.align_to, t, t.label());
+                    }
+                });
+            });
+            let to = st.align_to;
+            let mut run: Option<Align> = None;
+            let mut buttons = |ui: &mut egui::Ui, list: &[(Align, egui::ImageSource<'static>, &str)]| {
+                for (op, src, hint) in list {
+                    if icons::enabled_button(ui, align::available(doc, to, *op), src.clone(), hint).clicked() {
+                        run = Some(*op);
+                    }
+                }
+            };
+            row(ui, tr("Гориз."), |ui| {
+                buttons(
+                    ui,
+                    &[
+                        (Align::Left, icons::ALIGN_LEFT, tr("По левому краю")),
+                        (Align::HCenter, icons::ALIGN_HCENTER, tr("По центру")),
+                        (Align::Right, icons::ALIGN_RIGHT, tr("По правому краю")),
+                        (Align::DistributeH, icons::DISTRIBUTE_H, tr("Распределить по горизонтали")),
+                    ],
+                );
+            });
+            row(ui, tr("Верт."), |ui| {
+                buttons(
+                    ui,
+                    &[
+                        (Align::Top, icons::ALIGN_TOP, tr("По верхнему краю")),
+                        (Align::VCenter, icons::ALIGN_VCENTER, tr("По середине")),
+                        (Align::Bottom, icons::ALIGN_BOTTOM, tr("По нижнему краю")),
+                        (Align::DistributeV, icons::DISTRIBUTE_V, tr("Распределить по вертикали")),
+                    ],
+                );
+            });
+            if let Some(op) = run {
+                align::apply(doc, tex, ctx, op, to);
+            }
+            row(ui, tr("Отразить"), |ui| {
+                if icons::button(ui, icons::FLIP_H, tr("Отразить по горизонтали")).clicked() {
+                    flip(doc, true);
+                }
+                if icons::button(ui, icons::FLIP_V, tr("Отразить по вертикали")).clicked() {
+                    flip(doc, false);
                 }
             });
-        });
-        let to = st.align_to;
-        let mut run: Option<Align> = None;
-        let mut buttons = |ui: &mut egui::Ui, list: &[(Align, egui::ImageSource<'static>, &str)]| {
-            for (op, src, hint) in list {
-                if icons::enabled_button(ui, align::available(doc, to, *op), src.clone(), hint).clicked() {
-                    run = Some(*op);
-                }
-            }
-        };
-        row(ui, tr("Гориз."), |ui| {
-            buttons(
-                ui,
-                &[
-                    (Align::Left, icons::ALIGN_LEFT, tr("По левому краю")),
-                    (Align::HCenter, icons::ALIGN_HCENTER, tr("По центру")),
-                    (Align::Right, icons::ALIGN_RIGHT, tr("По правому краю")),
-                    (Align::DistributeH, icons::DISTRIBUTE_H, tr("Распределить по горизонтали")),
-                ],
-            );
-        });
-        row(ui, tr("Верт."), |ui| {
-            buttons(
-                ui,
-                &[
-                    (Align::Top, icons::ALIGN_TOP, tr("По верхнему краю")),
-                    (Align::VCenter, icons::ALIGN_VCENTER, tr("По середине")),
-                    (Align::Bottom, icons::ALIGN_BOTTOM, tr("По нижнему краю")),
-                    (Align::DistributeV, icons::DISTRIBUTE_V, tr("Распределить по вертикали")),
-                ],
-            );
-        });
-        if let Some(op) = run {
-            align::apply(doc, tex, ctx, op, to);
-        }
-        row(ui, tr("Отразить"), |ui| {
-            if icons::button(ui, icons::FLIP_H, tr("Отразить по горизонтали")).clicked() {
-                flip(doc, true);
-            }
-            if icons::button(ui, icons::FLIP_V, tr("Отразить по вертикали")).clicked() {
-                flip(doc, false);
-            }
-        });
-    });
+        },
+    );
 }
 
 /// Отражение выделенных частей относительно их точек вращения (масштаб со знаком минус).
@@ -442,86 +483,103 @@ fn bend_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
         return;
     }
     let count = part.bend.len();
-    widgets::section(ui, "sec-bend", tr("Изгиб"), |ui| {
-        let Some(_) = doc.state else {
-            row(ui, tr("Точки"), |ui| {
-                let label = if doc.bend_edit { tr("Готово") } else { tr("Расставить") };
-                if ui.add(egui::Button::new(label).selected(doc.bend_edit)).on_hover_text(tr("Расставлять точки изгиба во вьюпорте")).clicked()
-                {
-                    doc.bend_edit = !doc.bend_edit;
-                }
-                ui.label(tf("{} из {}", &[&count, &ukey_core::MAX_BEND_POINTS]));
-            });
-            row(ui, "", |ui| {
-                if ui.add_enabled(count > 0, egui::Button::new(tr("Очистить"))).clicked() {
-                    doc.checkpoint();
-                    doc.project.rig.parts[id].bend.clear();
-                    doc.touch();
-                }
-            });
-            let note = tr("Точки ставятся от основания к кончику (плечо, локоть, кисть). Сгибать — в состоянии: тяните точки во вьюпорте");
-            ui.label(egui::RichText::new(note).color(theme::p().text_weak));
-            return;
-        };
-        let before = doc.project.rig.bend_of(id, doc.current_state(), doc.frame as f32);
-        let mut deg = before.0.map(f32::to_degrees);
-        let mut changed = false;
-        for (k, a) in deg.iter_mut().enumerate().take(count - 1) {
-            let r = row(ui, &tf("Сгиб {}", &[&(k + 1)]), |ui| num(ui, a, "", "°", 0.5, 1));
-            doc.track(&r);
-            changed |= r.changed();
-        }
-        if ui.add_enabled(!before.is_zero(), egui::Button::new(tr("Выпрямить"))).clicked() {
-            doc.checkpoint();
-            deg = [0.0; ukey_core::MAX_BEND_POINTS - 1];
-            changed = true;
-        }
-        if changed {
-            doc.write_bend(id, ukey_core::BendAngles(deg.map(f32::to_radians)));
-        }
-        let note = tr("Сгиб записывается в ключ слоя на текущем кадре вместе с позой");
-        ui.label(egui::RichText::new(note).color(theme::p().text_weak));
-    });
+    let note = if doc.state.is_some() {
+        tr("Сгиб записывается в ключ слоя на текущем кадре вместе с позой")
+    } else {
+        tr("Точки ставятся от основания к кончику (плечо, локоть, кисть). Сгибать — в состоянии: тяните точки во вьюпорте")
+    };
+    widgets::card(
+        ui,
+        "sec-bend",
+        tr("Изгиб"),
+        |ui| {
+            widgets::help(ui, note);
+        },
+        |ui| {
+            let Some(_) = doc.state else {
+                row(ui, tr("Точки"), |ui| {
+                    let label = if doc.bend_edit { tr("Готово") } else { tr("Расставить") };
+                    if ui.add(egui::Button::new(label).selected(doc.bend_edit)).on_hover_text(tr("Расставлять точки изгиба во вьюпорте")).clicked()
+                    {
+                        doc.bend_edit = !doc.bend_edit;
+                    }
+                    ui.label(tf("{} из {}", &[&count, &ukey_core::MAX_BEND_POINTS]));
+                });
+                row(ui, "", |ui| {
+                    if ui.add_enabled(count > 0, egui::Button::new(tr("Очистить"))).clicked() {
+                        doc.checkpoint();
+                        doc.project.rig.parts[id].bend.clear();
+                        doc.touch();
+                    }
+                });
+                return;
+            };
+            let before = doc.project.rig.bend_of(id, doc.current_state(), doc.frame as f32);
+            let mut deg = before.0.map(f32::to_degrees);
+            let mut changed = false;
+            for (k, a) in deg.iter_mut().enumerate().take(count - 1) {
+                let r = row(ui, &tf("Сгиб {}", &[&(k + 1)]), |ui| num(ui, a, "", "°", 0.5, 1));
+                doc.track(&r);
+                changed |= r.changed();
+            }
+            if ui.add_enabled(!before.is_zero(), egui::Button::new(tr("Выпрямить"))).clicked() {
+                doc.checkpoint();
+                deg = [0.0; ukey_core::MAX_BEND_POINTS - 1];
+                changed = true;
+            }
+            if changed {
+                doc.write_bend(id, ukey_core::BendAngles(deg.map(f32::to_radians)));
+            }
+        },
+    );
 }
 
 fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
-    widgets::section(ui, "sec-fx", tr("Эффекты"), |ui| {
-        let before = doc.project.rig.effect_of(id, doc.current_state(), doc.frame as f32);
-        let mut e = before;
-        let mut changed = false;
-        let slider_w = (ui.available_width() - theme::LABEL_W - 16.0).max(80.0);
+    widgets::card(
+        ui,
+        "sec-fx",
+        tr("Эффекты"),
+        |ui| {
+            widgets::help(ui, tr("Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне"));
+        },
+        |ui| {
+            let before = doc.project.rig.effect_of(id, doc.current_state(), doc.frame as f32);
+            let mut e = before;
+            let mut changed = false;
+            let slider_w = (ui.available_width() - theme::LABEL_W - 16.0).max(80.0);
 
-        let w = slider_w - 70.0;
-        for (label, v, range) in
-            [(tr("Прозрачность"), &mut e.alpha, 0.0..=100.0), (tr("Яркость"), &mut e.brightness, -100.0..=100.0), (tr("Тон"), &mut e.tint_amount, 0.0..=100.0)]
-        {
-            let r = row(ui, label, |ui| widgets::percent_slider(ui, v, range, w));
+            let w = slider_w - 70.0;
+            for (label, v, range) in [
+                (tr("Прозрачность"), &mut e.alpha, 0.0..=100.0),
+                (tr("Яркость"), &mut e.brightness, -100.0..=100.0),
+                (tr("Тон"), &mut e.tint_amount, 0.0..=100.0),
+            ] {
+                let r = row(ui, label, |ui| widgets::percent_slider(ui, v, range, w));
+                doc.track(&r);
+                changed |= r.changed();
+            }
+            let r = row(ui, tr("Размытие"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, w));
             doc.track(&r);
             changed |= r.changed();
-        }
-        let r = row(ui, tr("Размытие"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, w));
-        doc.track(&r);
-        changed |= r.changed();
-        // 0 — без пикселизации
-        let r = row(ui, tr("Пикселизация"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0, w));
-        doc.track(&r);
-        changed |= r.changed();
-        row(ui, tr("Цвет тона"), |ui| {
-            let r = ui.color_edit_button_srgb(&mut e.tint);
-            if r.clicked() {
-                doc.checkpoint();
-            }
+            // 0 — без пикселизации
+            let r = row(ui, tr("Пикселизация"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0, w));
+            doc.track(&r);
             changed |= r.changed();
-            if ui.add_enabled(!e.is_identity(), egui::Button::new(tr("Сброс"))).on_hover_text(tr("Без эффектов")).clicked() {
-                doc.checkpoint();
-                e = ukey_core::Effect { tint: e.tint, ..Default::default() };
-                changed = true;
+            row(ui, tr("Цвет тона"), |ui| {
+                let r = ui.color_edit_button_srgb(&mut e.tint);
+                if r.clicked() {
+                    doc.checkpoint();
+                }
+                changed |= r.changed();
+                if ui.add_enabled(!e.is_identity(), egui::Button::new(tr("Сброс"))).on_hover_text(tr("Без эффектов")).clicked() {
+                    doc.checkpoint();
+                    e = ukey_core::Effect { tint: e.tint, ..Default::default() };
+                    changed = true;
+                }
+            });
+            if changed {
+                doc.write_effect(id, e);
             }
-        });
-        if changed {
-            doc.write_effect(id, e);
-        }
-        let note = tr("Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне");
-        ui.label(egui::RichText::new(note).color(theme::p().text_weak));
-    });
+        },
+    );
 }

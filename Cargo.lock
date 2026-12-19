@@ -2761,8 +2761,8 @@ dependencies = [
 
 [[package]]
 name = "uare-ui"
-version = "0.6.0"
-source = "git+https://github.com/ugeenalex/uare-ui?rev=9965aff626323cd04547d7c5df78ac2a3a538b4b#9965aff626323cd04547d7c5df78ac2a3a538b4b"
+version = "0.7.0"
+source = "git+https://github.com/ugeenalex/uare-ui?rev=3531c409c02445b8cd2fbcc80a239b1f1e5e61d6#3531c409c02445b8cd2fbcc80a239b1f1e5e61d6"
 dependencies = [
  "egui",
  "log",
@@ -2774,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "ukey-core"
-version = "0.1.36"
+version = "0.1.37"
 dependencies = [
  "anyhow",
  "glam",
@@ -2786,7 +2786,7 @@ dependencies = [
 
 [[package]]
 name = "ukeyanimate"
-version = "0.1.36"
+version = "0.1.37"
 dependencies = [
  "anyhow",
  "eframe",
