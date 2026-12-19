@@ -93,13 +93,21 @@ impl Geo {
 }
 
 impl Timeline {
-    pub fn ui(&mut self, ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, onion: &mut Onion, preview: &mut bool) -> Option<TimelineAction> {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        doc: &mut Document,
+        tex: &mut TextureCache,
+        onion: &mut Onion,
+        preview: &mut bool,
+        dock: &mut uare_ui::float::Dock,
+    ) -> Option<TimelineAction> {
         doc.fx_panel_visible = false;
         // содержимое всегда занимает всю панель: иначе изменяемая панель
         // подстраивается под содержимое и «уезжает» при каждой перерисовке
         let rest = (ui.max_rect().bottom() - ui.cursor().top()).max(0.0);
         ui.set_min_height(rest);
-        Self::toolbar(ui, doc, onion, preview);
+        Self::toolbar(ui, doc, onion, preview, dock);
         ui.add_space(2.0);
         // дальше блоки стыкуются без промежутков — высоты считаются точно до низа панели
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -271,7 +279,7 @@ impl Timeline {
 
     /// Панель над таймлайном в три зоны: слева onion skin, предпросмотр и ключ; по центру
     /// воспроизведение, текущий кадр и время; справа длина анимации. Частота — в «Настройках проекта».
-    fn toolbar(ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool) {
+    fn toolbar(ui: &mut egui::Ui, doc: &mut Document, onion: &mut Onion, preview: &mut bool, dock: &mut uare_ui::float::Dock) {
         let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
         let zone = |layout: egui::Layout| egui::UiBuilder::new().max_rect(row).layout(layout);
 
@@ -285,6 +293,8 @@ impl Timeline {
         let left_end = left.min_rect().right();
 
         let mut right = ui.new_child(zone(egui::Layout::right_to_left(egui::Align::Center)));
+        uare_ui::float::collapse_button(&mut right, dock);
+        right.add_space(4.0);
         if let Some(st) = doc.current_state() {
             right
                 .label(egui::RichText::new(tf("{} кадр.", &[&st.length])).color(theme::p().text_weak))

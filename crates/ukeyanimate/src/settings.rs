@@ -29,6 +29,40 @@ pub struct Settings {
     pub tablet_x11: bool,
     /// Размер холста последнего созданного файла — им открывается стартовый экран.
     pub new_size: [u32; 2],
+    /// Плавающие панели: развёрнута ли и размер.
+    pub panels: Panels,
+}
+
+/// Состояние плавающей панели в настройках.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PanelState {
+    pub open: bool,
+    pub size: f32,
+}
+
+impl PanelState {
+    pub fn dock(self) -> uare_ui::float::Dock {
+        uare_ui::float::Dock { open: self.open, size: self.size }
+    }
+
+    pub fn from_dock(d: uare_ui::float::Dock) -> Self {
+        Self { open: d.open, size: d.size.round() }
+    }
+}
+
+/// «Сцена» слева, «Свойства» справа, таймлайн снизу.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Panels {
+    pub left: PanelState,
+    pub right: PanelState,
+    pub bottom: PanelState,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Self { left: PanelState { open: true, size: 270.0 }, right: PanelState { open: true, size: 350.0 }, bottom: PanelState { open: true, size: 300.0 } }
+    }
 }
 
 /// Сколько недавних файлов помнить.
@@ -36,7 +70,15 @@ pub const RECENT_MAX: usize = 10;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { ui_scale: 1.0, theme: ThemeKind::Dark, language: Lang::from_env(), recent: Vec::new(), tablet_x11: true, new_size: [256, 256] }
+        Self {
+            ui_scale: 1.0,
+            theme: ThemeKind::Dark,
+            language: Lang::from_env(),
+            recent: Vec::new(),
+            tablet_x11: true,
+            new_size: [256, 256],
+            panels: Panels::default(),
+        }
     }
 }
 

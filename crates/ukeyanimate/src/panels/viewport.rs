@@ -85,6 +85,9 @@ pub struct Viewport {
     pub pen: bool,
     /// Вписать холст в вьюпорт на следующем кадре (нужен размер вьюпорта).
     pub fit: bool,
+    /// Часть вьюпорта, не закрытая плавающими панелями: по ней вписывается холст,
+    /// в ней стоят кнопки и подсказка. `None` — весь вьюпорт.
+    pub free: Option<Rect>,
     /// Мировые координаты курсора над вьюпортом (для строки состояния).
     pub cursor: Option<Vec2>,
     pub settings: ViewSettings,
@@ -103,6 +106,7 @@ impl Default for Viewport {
             bend_drag: None,
             pen: false,
             fit: false,
+            free: None,
             cursor: None,
             settings: ViewSettings::default(),
             fx_cache: HashMap::new(),
@@ -374,12 +378,14 @@ impl Viewport {
         painter.rect_filled(rect, 0.0, crate::theme::p().viewport);
 
         self.handle_camera(ui, &resp, rect);
+        let free = self.free.map_or(rect, |f| f.intersect(rect));
         if std::mem::take(&mut self.fit) {
-            // холст целиком с полями 10 % по меньшей стороне
+            // холст целиком с полями 10 % по меньшей стороне свободной части, по её центру
             let c = &doc.project.canvas;
             let size = c.size();
-            self.zoom = ((rect.width() / size.x).min(rect.height() / size.y) * 0.9).clamp(0.05, 32.0);
-            self.pan = -(c.world_min() + size * 0.5) * self.zoom;
+            self.zoom = ((free.width() / size.x).min(free.height() / size.y) * 0.9).clamp(0.05, 32.0);
+            let shift = to_glam(free.center() - rect.center());
+            self.pan = shift - (c.world_min() + size * 0.5) * self.zoom;
         }
         let view = self.view(rect);
         self.cursor = resp.hover_pos().map(|p| view.inverse().transform_point2(Vec2::new(p.x, p.y)));
@@ -459,8 +465,9 @@ impl Viewport {
             guides::draw_rulers(&painter, rect, view, self.zoom, resp.hover_pos());
         }
 
-        // кнопка «Вписать холст» в углу вьюпорта
-        let btn = Rect::from_min_size(rect.right_top() + egui::vec2(-34.0, guides::RULER + 6.0), egui::vec2(28.0, 26.0));
+        // «Вписать холст» и подсказка «?» — в правом верхнем углу свободной части
+        let top = free.top().max(rect.top() + guides::RULER) + 10.0;
+        let btn = Rect::from_min_size(egui::pos2(free.right() - 40.0, top), egui::vec2(30.0, 28.0));
         let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text(tr("Вписать холст (Ctrl+0)"));
         if home.clicked() {
             self.fit = true;
@@ -476,13 +483,20 @@ impl Viewport {
         } else {
             tr("рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки")
         };
-        painter.text(
-            rect.left_bottom() + egui::vec2(guides::RULER + 8.0, -8.0),
-            egui::Align2::LEFT_BOTTOM,
-            hint,
-            crate::theme::body(),
-            crate::theme::p().viewport_text,
-        );
+        if doc.bend_editing().is_some() {
+            // режим расстановки точек — подсказка видна всегда, внизу свободной части
+            painter.text(
+                egui::pos2(free.left().max(rect.left() + guides::RULER) + 8.0, free.bottom() - 8.0),
+                egui::Align2::LEFT_BOTTOM,
+                hint,
+                crate::theme::body(),
+                crate::theme::p().viewport_text,
+            );
+        } else {
+            let help = Rect::from_min_size(egui::pos2(btn.left() - 36.0, top), egui::vec2(30.0, 28.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(help).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+            uare_ui::controls::help(&mut child, hint);
+        }
     }
 
     /// Маркеры градиентной прозрачности выбранной части (когда в панели эффектов открыт градиент).

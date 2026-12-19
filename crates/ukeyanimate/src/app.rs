@@ -10,7 +10,7 @@ use crate::panels::states;
 use crate::panels::timeline::{self, Timeline, TimelineAction};
 use crate::panels::viewport::{Onion, Viewport};
 use crate::preview::Preview;
-use crate::settings::{Lang, Settings, ThemeKind, UI_SCALES};
+use crate::settings::{Lang, PanelState, Panels, Settings, ThemeKind, UI_SCALES};
 use crate::tabs::{self, Slot, Tab, TabAction, TabInfo};
 use crate::textures::{used_sprites, TextureCache};
 use crate::widgets::menu::{self, Mark, MENU_W};
@@ -40,8 +40,6 @@ const ZOOM_STEP: f32 = 1.25;
 use crate::{theme, widgets};
 use ukey_core::export::ExportLayout;
 
-const SIDE_W: f32 = 260.0;
-
 /// Параметры окна экспорта, не хранящиеся в проекте.
 struct ExportDialog {
     dir: String,
@@ -67,6 +65,8 @@ pub struct App {
     onion: Onion,
     settings: Settings,
     preview: Preview,
+    /// Размер плавающей панели изменён перетаскиванием и ещё не записан в настройки.
+    panels_dirty: bool,
     jobs: Jobs,
     trim_padding: u32,
     /// Прошлый экспорт был «Все состояния»: его повторяет Ctrl+Shift+E.
@@ -109,6 +109,7 @@ impl App {
             onion: Onion::default(),
             settings,
             preview: Preview::default(),
+            panels_dirty: false,
             jobs: Jobs::new(cc.egui_ctx.clone()),
             trim_padding: 2,
             last_export_all: None,
@@ -997,40 +998,87 @@ impl eframe::App for App {
             return;
         }
 
-        let side = egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 8 });
-
-        egui::Panel::left("hierarchy").frame(side).resizable(true).default_size(SIDE_W + 20.0).min_size(220.0).show(ui, |ui| {
-            widgets::panel_header(ui, tr("Сцена"));
-            states::ui(ui, &mut self.doc);
-        });
-
-        let mut i_action = None;
-        // ширина задаётся панелью, а не содержимым: она не «скачет» при смене выделения
-        egui::Panel::right("inspector").frame(side).resizable(true).default_size(SIDE_W + 90.0).min_size(300.0).show(ui, |ui| {
-            widgets::panel_header(ui, tr("Свойства"));
-            egui::Panel::bottom("project-settings")
-                .frame(egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))
-                .resizable(false)
-                .show(ui, |ui| inspector::project_panel(ui, &mut self.doc));
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                // содержимое не должно расширять панель
-                ui.set_width(ui.available_width());
-                ui.set_max_width(ui.available_width());
-                i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut self.viewport.settings, &mut self.inspector);
-            });
-        });
-
-        let mut t_action = None;
-        let bottom = egui::Frame::new().fill(theme::p().panel).inner_margin(egui::Margin { left: 10, right: 10, top: 0, bottom: 6 });
-        egui::Panel::bottom("timeline").frame(bottom).resizable(true).default_size(300.0).min_size(140.0).show(ui, |ui| {
-            ui.add_space(4.0);
-            t_action = self.timeline.ui(ui, &mut self.doc, &mut self.textures, &mut self.onion, &mut self.preview.open);
-        });
+        // холст — во всё окно, панели плавают над ним и сворачиваются в значки
+        let area = ui.available_rect_before_wrap();
+        let ruler = if self.viewport.settings.rulers { crate::panels::guides::RULER } else { 0.0 };
+        let inner = egui::Rect::from_min_max(area.min + egui::vec2(ruler, ruler), area.max);
+        let before = self.settings.panels;
+        let (mut dl, mut dr, mut db) = (before.left.dock(), before.right.dock(), before.bottom.dock());
+        let place = uare_ui::float::place(inner, dl, dr, Some(db));
+        self.viewport.free = Some(place.free);
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.viewport.pen = self.tablet.pen_active();
             self.viewport.ui(ui, &mut self.doc, &mut self.textures, &self.onion);
         });
+
+        use uare_ui::float::{self, Edge};
+        float::panel(&ctx, "ukey-scene", place.left, Edge::Left, &mut dl, tr("Сцена"), true, uare_ui::icons::SIDEBAR_LEFT, 220.0..=480.0, |ui, _| {
+            states::ui(ui, &mut self.doc);
+        });
+
+        let mut i_action = None;
+        float::panel(
+            &ctx,
+            "ukey-props",
+            place.right,
+            Edge::Right,
+            &mut dr,
+            tr("Свойства"),
+            true,
+            uare_ui::icons::SIDEBAR_RIGHT,
+            300.0..=560.0,
+            |ui, _| {
+                egui::Panel::bottom("project-settings")
+                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: 0, right: 0, top: 6, bottom: 0 }))
+                    .resizable(false)
+                    .show(ui, |ui| inspector::project_panel(ui, &mut self.doc));
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    // содержимое не должно расширять панель
+                    ui.set_width(ui.available_width());
+                    ui.set_max_width(ui.available_width());
+                    i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut self.viewport.settings, &mut self.inspector);
+                });
+            },
+        );
+
+        let mut t_action = None;
+        if let Some(rect) = place.bottom {
+            float::panel(
+                &ctx,
+                "ukey-timeline",
+                rect,
+                Edge::Bottom,
+                &mut db,
+                tr("Таймлайн и слои"),
+                false,
+                uare_ui::icons::BOTTOMBAR,
+                140.0..=700.0,
+                |ui, dock| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 6 }).show(ui, |ui| {
+                        t_action = self.timeline.ui(ui, &mut self.doc, &mut self.textures, &mut self.onion, &mut self.preview.open, dock);
+                    });
+                },
+            );
+        }
+
+        let now = Panels { left: PanelState::from_dock(dl), right: PanelState::from_dock(dr), bottom: PanelState::from_dock(db) };
+        if now != before {
+            self.settings.panels = now;
+            // размер пишется в файл по отпусканию мыши, сворачивание — сразу
+            if !ctx.input(|i| i.pointer.any_down())
+                || now.left.open != before.left.open
+                || now.right.open != before.right.open
+                || now.bottom.open != before.bottom.open
+            {
+                self.settings.save();
+            } else {
+                self.panels_dirty = true;
+            }
+        } else if self.panels_dirty && !ctx.input(|i| i.pointer.any_down()) {
+            self.panels_dirty = false;
+            self.settings.save();
+        }
 
         if let Some(TimelineAction::NewMask) = t_action {
             self.jobs.pick_mask(self.doc.dir());
