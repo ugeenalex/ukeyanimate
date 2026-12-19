@@ -53,30 +53,22 @@ pub fn image(src: ImageSource<'static>, ui: &Ui) -> Image<'static> {
     Image::new(src).fit_to_exact_size(egui::vec2(16.0, 16.0)).tint(ui.visuals().text_color())
 }
 
-/// Кнопка-иконка с подсказкой.
+/// Кнопка-иконка с подсказкой: без рамки (общий стиль `uare-ui`).
 pub fn button(ui: &mut Ui, src: ImageSource<'static>, hint: &str) -> Response {
-    let img = image(src, ui);
-    ui.add(egui::Button::image(img)).on_hover_text(hint)
+    uare_ui::icons::button(ui, src, hint)
 }
 
 /// Кнопка-иконка с подписью.
 pub fn button_text(ui: &mut Ui, src: ImageSource<'static>, text: &str) -> Response {
-    let img = image(src, ui);
-    ui.add(egui::Button::image_and_text(img, text))
+    uare_ui::icons::button_text(ui, src, text)
 }
 
-/// Переключатель-иконка.
+/// Переключатель-иконка: включённый — значок цвета акцента на подложке.
 pub fn toggle(ui: &mut Ui, on: &mut bool, src: ImageSource<'static>, hint: &str) -> Response {
-    let img = image(src, ui);
-    let r = ui.add(egui::Button::image(img).selected(*on)).on_hover_text(hint);
-    if r.clicked() {
-        *on = !*on;
-    }
-    r
+    uare_ui::icons::toggle(ui, on, src, hint)
 }
 
 /// Включённое/выключенное состояние кнопки.
 pub fn enabled_button(ui: &mut Ui, enabled: bool, src: ImageSource<'static>, hint: &str) -> Response {
-    let img = image(src, ui);
-    ui.add_enabled(enabled, egui::Button::image(img)).on_hover_text(hint)
+    ui.add_enabled_ui(enabled, |ui| uare_ui::icons::button(ui, src, hint)).inner
 }
