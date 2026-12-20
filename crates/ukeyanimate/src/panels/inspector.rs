@@ -260,6 +260,8 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
         }
     });
 
+    // поворот: поле, ±90° и отражения — как в UDrawThis
+    let mut flip_axis = None;
     row(ui, tr("Поворот"), |ui| {
         let mut deg = t.rot.to_degrees();
         let r = num(ui, &mut deg, "", "°", 0.5, 1);
@@ -268,12 +270,32 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             t.rot = deg.to_radians();
             changed = true;
         }
+        // значки плотнее, чтобы строка не распирала панель
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (src, hint, turn) in
+            [(icons::ROTATE_CCW, tr("Повернуть на 90° против часовой"), -90.0_f32), (icons::ROTATE_CW, tr("Повернуть на 90° по часовой"), 90.0)]
+        {
+            if icons::button(ui, src, hint).clicked() {
+                doc.checkpoint();
+                t.rot += turn.to_radians();
+                changed = true;
+            }
+        }
+        if icons::button(ui, icons::FLIP_H, tr("Отразить по горизонтали")).clicked() {
+            flip_axis = Some(true);
+        }
+        if icons::button(ui, icons::FLIP_V, tr("Отразить по вертикали")).clicked() {
+            flip_axis = Some(false);
+        }
     });
 
     if changed {
         doc.write_local(id, t);
         // остальным выделенным — то же приращение
         doc.apply_delta_to_others(id, &before, &t);
+    }
+    if let Some(horizontal) = flip_axis {
+        flip(doc, horizontal);
     }
 
     // центр вращения — общий для всех состояний, не анимируется
@@ -304,16 +326,26 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
         let current = doc.project.rig.states[si].tracks.get(id).and_then(|tr| tr.easing_at(frame));
         if let Some(cur) = current {
             row(ui, tr("Easing ключа"), |ui| {
-                egui::ComboBox::from_id_salt("easing").width(140.0).selected_text(cur.label()).show_ui(ui, |ui| {
-                    for e in Easing::ALL {
-                        if ui.selectable_label(cur == e, e.label()).clicked() && cur != e {
-                            doc.checkpoint();
-                            doc.project.rig.states[si].tracks_mut(id).set_easing(frame, e);
-                        }
-                    }
-                });
+                let mut e = cur;
+                let opts = Easing::ALL.map(|e| (e, easing_icon(e), e.label()));
+                if widgets::segmented_icons(ui, &mut e, &opts).changed() {
+                    doc.checkpoint();
+                    doc.project.rig.states[si].tracks_mut(id).set_easing(frame, e);
+                }
             });
         }
+    }
+}
+
+/// Значок easing — тот же, что на ключе таймлайна.
+fn easing_icon(e: Easing) -> egui::ImageSource<'static> {
+    use uare_ui::icons as ui_icons;
+    match e {
+        Easing::Linear => ui_icons::EASE_LINEAR,
+        Easing::EaseIn => ui_icons::EASE_IN,
+        Easing::EaseOut => ui_icons::EASE_OUT,
+        Easing::EaseInOut => ui_icons::EASE_IN_OUT,
+        Easing::Step => ui_icons::EASE_STEP,
     }
 }
 
@@ -414,23 +446,21 @@ pub fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCac
         tr("Выравнивание"),
         |_| {},
         |ui| {
-            row(ui, tr("Относительно"), |ui| {
-                egui::ComboBox::from_id_salt("align-to").width(160.0).selected_text(st.align_to.label()).show_ui(ui, |ui| {
-                    for t in AlignTo::ALL {
-                        ui.selectable_value(&mut st.align_to, t, t.label());
-                    }
-                });
-            });
+            // как в UDrawThis: подпись, под ней сегменты во всю ширину
+            widgets::caption(ui, tr("Относительно"));
+            let opts = AlignTo::ALL.map(|t| (t, t.label()));
+            widgets::segmented_full(ui, &mut st.align_to, &opts);
+            ui.add_space(4.0);
             let to = st.align_to;
             let mut run: Option<Align> = None;
             let mut buttons = |ui: &mut egui::Ui, list: &[(Align, egui::ImageSource<'static>, &str)]| {
                 for (op, src, hint) in list {
-                    if icons::enabled_button(ui, align::available(doc, to, *op), src.clone(), hint).clicked() {
+                    if widgets::icon_cell(ui, src.clone(), align::available(doc, to, *op), hint).clicked() {
                         run = Some(*op);
                     }
                 }
             };
-            row(ui, tr("Гориз."), |ui| {
+            row(ui, tr("По горизонтали"), |ui| {
                 buttons(
                     ui,
                     &[
@@ -441,7 +471,7 @@ pub fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCac
                     ],
                 );
             });
-            row(ui, tr("Верт."), |ui| {
+            row(ui, tr("По вертикали"), |ui| {
                 buttons(
                     ui,
                     &[
@@ -455,14 +485,6 @@ pub fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCac
             if let Some(op) = run {
                 align::apply(doc, tex, ctx, op, to);
             }
-            row(ui, tr("Отразить"), |ui| {
-                if icons::button(ui, icons::FLIP_H, tr("Отразить по горизонтали")).clicked() {
-                    flip(doc, true);
-                }
-                if icons::button(ui, icons::FLIP_V, tr("Отразить по вертикали")).clicked() {
-                    flip(doc, false);
-                }
-            });
         },
     );
 }
