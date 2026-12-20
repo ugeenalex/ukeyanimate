@@ -41,23 +41,34 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
             ui,
             "sec-multi",
             &tf("Выделено частей: {}", &[&n]),
-            |_| {},
             |ui| {
-                ui.label(
-                    egui::RichText::new(tr("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.")).color(theme::p().text_weak),
-                );
+                widgets::help(ui, tr("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте."));
             },
+            |_| {},
         );
     } else if let Some(id) = part {
         // «Трансформация» — только положение, размер, масштаб, поворот и центр вращения (как в
         // UDrawThis); имя, спрайт, видимость, порядок и easing — в карточке части
         widgets::card(ui, "sec-transform", tr("Трансформация"), |_| {}, |ui| transform_rows(ui, doc, tex, &ctx, id, st));
+        // пояснения — только в «?», не строками в карточке
+        let mut part_help = String::new();
+        if doc.state.is_none() && doc.project.rig.parts[id].sprite.is_some() {
+            part_help.push_str(tr("Маска обрезает вложенные слои по своей форме."));
+        }
+        if doc.state.is_none() {
+            part_help.push_str(if part_help.is_empty() { "" } else { "\n" });
+            part_help.push_str(tr("Эффекты слоя — в панели под вьюпортом, на месте кадров"));
+        }
         let title = doc.project.rig.parts[id].name.clone();
         widgets::card(
             ui,
             "sec-part",
             &title,
-            |_| {},
+            |ui| {
+                if !part_help.is_empty() {
+                    widgets::help(ui, &part_help);
+                }
+            },
             |ui| {
                 let mut name = doc.project.rig.parts[id].name.clone();
                 let r = row(ui, tr("Имя"), |ui| widgets::text(ui, &mut name, tr("имя части")));
@@ -72,8 +83,6 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
         );
         if doc.state.is_some() {
             effects_section(ui, doc, id);
-        } else {
-            ui.label(egui::RichText::new(tr("Эффекты слоя — в панели под вьюпортом, на месте кадров")).color(theme::p().text_weak));
         }
     }
     if n >= 1 {
@@ -102,8 +111,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
                     doc.project.rig.states[si].looped = looped;
                 }
                 let mut len = doc.project.rig.states[si].length;
-                let r =
-                    row(ui, tr("Длина"), |ui| widgets::int(ui, &mut len, "", tr(" кадр."), 1..=crate::document::MAX_FRAME, widgets::field_w(ui) * 1.4));
+                let r = row(ui, tr("Длина"), |ui| widgets::int(ui, &mut len, "", tr(" кадр."), 1..=crate::document::MAX_FRAME, widgets::field_w(ui)));
                 doc.track(&r);
                 if r.changed() {
                     doc.project.rig.states[si].length = len;
@@ -115,13 +123,10 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
             ui,
             "sec-base",
             tr("Эталон"),
-            |_| {},
             |ui| {
-                ui.label(
-                    egui::RichText::new(tr("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства."))
-                        .color(theme::p().text_weak),
-                );
+                widgets::help(ui, tr("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства."));
             },
+            |_| {},
         );
     }
     action
@@ -135,15 +140,16 @@ pub fn snap_section(ui: &mut egui::Ui, view: &mut ViewSettings) {
         "sec-snap",
         tr("Привязка"),
         |ui| {
-            widgets::switch(ui, &mut view.snap).on_hover_text(tr("Привязка (Ctrl+Shift+;). Alt при перетаскивании — временно без привязки"));
+            widgets::switch(ui, &mut view.snap).on_hover_text(tr("Привязка (Ctrl+Shift+;)"));
+            widgets::help(ui, tr("Холст — края, центр и точка 0,0; объекты — углы, центры и точки вращения других частей; пиксели — позиция и точка вращения встают на целые пиксели. Alt при перетаскивании — временно без привязки."));
         },
         |ui| {
             ui.add_enabled_ui(on, |ui| {
                 let to = &mut view.snap_to;
                 widgets::switch_row(ui, tr("Направляющие"), &mut to.guides);
-                widgets::switch_row(ui, tr("Холст"), &mut to.canvas).on_hover_text(tr("К краям и центру холста и к точке 0,0"));
-                widgets::switch_row(ui, tr("Объекты"), &mut to.parts).on_hover_text(tr("К углам, центрам и точкам вращения других частей"));
-                widgets::switch_row(ui, tr("Пиксели"), &mut to.pixels).on_hover_text(tr("Позиция и точка вращения встают на целые пиксели"));
+                widgets::switch_row(ui, tr("Холст"), &mut to.canvas);
+                widgets::switch_row(ui, tr("Объекты"), &mut to.parts);
+                widgets::switch_row(ui, tr("Пиксели"), &mut to.pixels);
             });
         },
     );
@@ -152,7 +158,15 @@ pub fn snap_section(ui: &mut egui::Ui, view: &mut ViewSettings) {
 /// Настройки проекта — внизу правой колонки, видны всегда.
 pub fn project_panel(ui: &mut egui::Ui, doc: &mut Document) {
     widgets::fit_fields(ui);
-    widgets::card(ui, "sec-project", tr("Настройки проекта"), |_| {}, |ui| project_rows(ui, doc));
+    widgets::card(
+        ui,
+        "sec-project",
+        tr("Настройки проекта"),
+        |ui| {
+            widgets::help(ui, tr("«Экспорт по холсту» выкл. — кадр обрезается по содержимому всех кадров"));
+        },
+        |ui| project_rows(ui, doc),
+    );
 }
 
 fn sprite_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartId, action: &mut Option<InspectorAction>) {
@@ -364,7 +378,8 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
 
     if doc.state.is_none() && doc.project.rig.parts[id].sprite.is_some() {
         let mut mask = doc.project.rig.parts[id].mask;
-        let r = widgets::switch_row(ui, tr("Маска"), &mut mask).on_hover_text(tr("Обрезает вложенные слои по своей форме"));
+        // тумблер в колонке полей, как «Видимость»
+        let r = row(ui, tr("Маска"), |ui| ui.add(widgets::Switch::new(&mut mask, "")));
         if r.changed() {
             doc.checkpoint();
             doc.project.rig.parts[id].mask = mask;
@@ -372,7 +387,7 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
         }
     }
     let vis = row(ui, tr("Видимость"), |ui| ui.add(widgets::Switch::new(&mut visible, "")));
-    let zr = row(ui, tr("Z-порядок"), |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, widgets::field_w(ui)));
+    let zr = row(ui, tr("Z-index"), |ui| widgets::int(ui, &mut z, "", "", -1000..=1000, widgets::field_w(ui)));
     doc.track(&zr);
     if vis.changed() {
         doc.checkpoint();
@@ -431,8 +446,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
             }
         }
     });
-    let r = row(ui, tr("Экспорт"), |ui| ui.add(widgets::Switch::new(&mut export_canvas, tr("по холсту"))))
-        .on_hover_text(tr("Выкл. — кадр обрезается по содержимому всех кадров"));
+    let r = row(ui, tr("Экспорт"), |ui| ui.add(widgets::Switch::new(&mut export_canvas, tr("по холсту"))));
     if r.changed() {
         doc.checkpoint();
         changed = true;

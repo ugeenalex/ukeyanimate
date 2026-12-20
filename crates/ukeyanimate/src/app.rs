@@ -410,8 +410,8 @@ impl App {
             } else {
                 tr("Каждый кадр — отдельный PNG в папке состояния + JSON")
             };
-            ui.label(egui::RichText::new(hint).color(theme::p().text_weak));
-            ui.add_space(6.0);
+            // что делает вкладка — в «?», не строкой
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::help(ui, hint));
             let p = &mut self.doc.project;
             widgets::row(ui, tr("Состояния"), |ui| {
                 let current = match &state_name {

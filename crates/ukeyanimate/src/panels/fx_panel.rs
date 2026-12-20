@@ -33,9 +33,9 @@ fn hint(tab: FxTab) -> Option<&'static str> {
     match tab {
         FxTab::Blur => Some(tr("Действует и на вложенные слои; анимируется ключами в состояниях")),
         FxTab::Pixelate => Some(tr("Сетка — от угла холста, общая для всех слоёв; анимируется ключами в состояниях")),
-        FxTab::Gradient => Some(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте.")),
-        FxTab::Shadow => Some(tr("Тень слоя вместе с содержимым")),
-        FxTab::Outline => Some(tr("Обводка по силуэту слоя вместе с содержимым")),
+        FxTab::Gradient => Some(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте. У папки маска всегда действует на всё содержимое.")),
+        FxTab::Shadow => Some(tr("Тень слоя вместе с содержимым; «Дочерние» выкл. — только от самого слоя, у папки — всегда от содержимого. «Обрезка» — тень видна только поверх того, что ниже по Z.")),
+        FxTab::Outline => Some(tr("Обводка по силуэту слоя вместе с содержимым; «Дочерние» выкл. — только сам слой, у папки — всегда по содержимому.")),
         _ => None,
     }
 }
@@ -148,13 +148,11 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
     let mut e = doc.project.rig.parts[id].effect;
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(label(tab)).font(theme::title()));
-        if let Some(h) = hint(tab) {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::help(ui, h));
-        }
+        // пояснение к эффекту и как его включить — только в «?»
+        let on = tr("Включается переключателем в списке слева.");
+        let text = hint(tab).map_or_else(|| on.to_owned(), |h| format!("{h}\n{on}"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::help(ui, &text));
     });
-    if !enabled(&e, tab) {
-        ui.label(egui::RichText::new(tr("Эффект выключен — включите переключателем слева")).color(theme::p().text_weak));
-    }
     ui.add_space(4.0);
     let mut changed = false;
     // ползунки и поля — по той же сетке, что в «Свойствах»
@@ -212,9 +210,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.gradient.affect_children || !has_sprite;
-                let r = ui
-                    .add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже затухают")))
-                    .on_hover_text(tr("У папки маска всегда действует на всё содержимое"));
+                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже затухают")));
                 if r.changed() {
                     doc.checkpoint();
                     e.gradient.affect_children = v;
@@ -259,9 +255,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.shadow.children || !has_sprite;
-                let r = ui
-                    .add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже отбрасывают")))
-                    .on_hover_text(tr("Выключите, чтобы тень была только от самого слоя. У папки тень всегда от содержимого"));
+                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже отбрасывают")));
                 if r.changed() {
                     doc.checkpoint();
                     e.shadow.children = v;
@@ -269,9 +263,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 }
             });
             row(ui, tr("Обрезка"), |ui| {
-                let r = ui
-                    .add(widgets::Switch::new(&mut e.shadow.clip, tr("по слоям ниже")))
-                    .on_hover_text(tr("Тень видна только поверх того, что нарисовано под ней (ниже по Z), за краем — пропадает"));
+                let r = ui.add(widgets::Switch::new(&mut e.shadow.clip, tr("по слоям ниже")));
                 if r.changed() {
                     doc.checkpoint();
                     changed = true;
@@ -304,9 +296,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.outline.children || !has_sprite;
-                let r = ui
-                    .add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("входят в силуэт")))
-                    .on_hover_text(tr("Выключите, чтобы обвести только сам слой. У папки контур всегда по содержимому"));
+                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("входят в силуэт")));
                 if r.changed() {
                     doc.checkpoint();
                     e.outline.children = v;

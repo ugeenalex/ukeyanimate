@@ -428,8 +428,9 @@ impl Timeline {
         if px < ruler.left() || px > ruler.right() {
             return;
         }
-        // свой слой поверх панелей, но под окнами и модальными окнами (экспорт, предпросмотр)
-        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("tl-playhead"))).with_clip_rect(area);
+        // в слое самой панели таймлайна, после сетки и ключей: панели теперь плавающие, и
+        // отдельный фоновый слой оказывался под ними — линию не было видно
+        let p = ui.painter().with_clip_rect(area);
         p.line_segment([Pos2::new(px, ruler.bottom()), Pos2::new(px, area.bottom())], Stroke::new(1.5, theme::PLAYHEAD));
     }
 
