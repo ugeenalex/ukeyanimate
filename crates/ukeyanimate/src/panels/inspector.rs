@@ -52,7 +52,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
         // «Трансформация» — только положение, размер, масштаб, поворот и центр вращения (как в
         // UDrawThis); имя, спрайт, видимость, порядок и easing — в карточке части
         widgets::card(ui, "sec-transform", tr("Трансформация"), |_| {}, |ui| transform_rows(ui, doc, tex, &ctx, id, st));
-        let title = tf("Часть: {}", &[&(doc.project.rig.parts[id].name)]);
+        let title = doc.project.rig.parts[id].name.clone();
         widgets::card(
             ui,
             "sec-part",
@@ -140,10 +140,10 @@ pub fn snap_section(ui: &mut egui::Ui, view: &mut ViewSettings) {
         |ui| {
             ui.add_enabled_ui(on, |ui| {
                 let to = &mut view.snap_to;
-                widgets::switch_row(ui, tr("К направляющим"), &mut to.guides);
-                widgets::switch_row(ui, tr("К холсту"), &mut to.canvas).on_hover_text(tr("К краям и центру холста и к точке 0,0"));
-                widgets::switch_row(ui, tr("К другим частям"), &mut to.parts).on_hover_text(tr("К углам, центрам и точкам вращения других частей"));
-                widgets::switch_row(ui, tr("К пикселям"), &mut to.pixels).on_hover_text(tr("Позиция и точка вращения встают на целые пиксели"));
+                widgets::switch_row(ui, tr("Направляющие"), &mut to.guides);
+                widgets::switch_row(ui, tr("Холст"), &mut to.canvas).on_hover_text(tr("К краям и центру холста и к точке 0,0"));
+                widgets::switch_row(ui, tr("Объекты"), &mut to.parts).on_hover_text(tr("К углам, центрам и точкам вращения других частей"));
+                widgets::switch_row(ui, tr("Пиксели"), &mut to.pixels).on_hover_text(tr("Позиция и точка вращения встают на целые пиксели"));
             });
         },
     );
@@ -177,7 +177,7 @@ fn sprite_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ct
         } else {
             tr("Заменить в эталоне — изменится во всех состояниях")
         };
-        if ui.button(tr("Заменить…")).on_hover_text(hint).clicked() {
+        if icons::button(ui, uare_ui::icons::REPLACE, &format!("{} — {hint}", tr("Заменить спрайт…"))).clicked() {
             *action = Some(InspectorAction::ReplaceSprite(id));
         }
     });
@@ -305,7 +305,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
     let mut pivot = doc.project.rig.parts[id].pivot;
     let mut pchanged = false;
     // поля — в колонке полей, как у «Масштаба» выше
-    row(ui, tr("Центр вращения"), |ui| {
+    row(ui, tr("Центр"), |ui| {
         for (v, p) in [(&mut pivot.x, "X"), (&mut pivot.y, "Y")] {
             let r = num(ui, v, p, "", 0.5, 1);
             doc.track(&r);
@@ -361,7 +361,7 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
 
     if doc.state.is_none() && doc.project.rig.parts[id].sprite.is_some() {
         let mut mask = doc.project.rig.parts[id].mask;
-        let r = widgets::switch_row(ui, tr("Маска для вложенных слоёв"), &mut mask).on_hover_text(tr("Обрезает вложенные слои по своей форме"));
+        let r = widgets::switch_row(ui, tr("Маска"), &mut mask).on_hover_text(tr("Обрезает вложенные слои по своей форме"));
         if r.changed() {
             doc.checkpoint();
             doc.project.rig.parts[id].mask = mask;
