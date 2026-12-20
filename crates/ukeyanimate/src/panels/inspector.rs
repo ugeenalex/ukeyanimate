@@ -462,10 +462,10 @@ pub fn align_section(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCac
             let to = st.align_to;
             let mut run: Option<Align> = None;
             let mut buttons = |ui: &mut egui::Ui, list: &[(Align, egui::ImageSource<'static>, &str)]| {
-                for (op, src, hint) in list {
-                    if widgets::icon_cell(ui, src.clone(), align::available(doc, to, *op), hint).clicked() {
-                        run = Some(*op);
-                    }
+                // кнопки — во всю ширину строки, правый край вровень с сегментами выше
+                let items: Vec<_> = list.iter().map(|(op, src, hint)| (src.clone(), align::available(doc, to, *op), *hint)).collect();
+                if let Some(i) = widgets::icon_cells(ui, &items) {
+                    run = Some(list[i].0);
                 }
             };
             row(ui, tr("По горизонтали"), |ui| {
@@ -590,23 +590,20 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
             let before = doc.project.rig.effect_of(id, doc.current_state(), doc.frame as f32);
             let mut e = before;
             let mut changed = false;
-            let slider_w = (ui.available_width() - theme::LABEL_W - 16.0).max(80.0);
-
-            let w = slider_w - 70.0;
             for (label, v, range) in [
                 (tr("Прозрачность"), &mut e.alpha, 0.0..=100.0),
                 (tr("Яркость"), &mut e.brightness, -100.0..=100.0),
                 (tr("Тон"), &mut e.tint_amount, 0.0..=100.0),
             ] {
-                let r = row(ui, label, |ui| widgets::percent_slider(ui, v, range, w));
+                let r = row(ui, label, |ui| widgets::percent_slider(ui, v, range));
                 doc.track(&r);
                 changed |= r.changed();
             }
-            let r = row(ui, tr("Размытие"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, w));
+            let r = row(ui, tr("Размытие"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1));
             doc.track(&r);
             changed |= r.changed();
             // 0 — без пикселизации
-            let r = row(ui, tr("Пикселизация"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0, w));
+            let r = row(ui, tr("Пикселизация"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0));
             doc.track(&r);
             changed |= r.changed();
             row(ui, tr("Цвет тона"), |ui| {

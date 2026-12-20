@@ -32,12 +32,12 @@ pub enum AlignTo {
 }
 
 impl AlignTo {
-    pub const ALL: [AlignTo; 3] = [AlignTo::Canvas, AlignTo::Primary, AlignTo::Selection];
+    pub const ALL: [AlignTo; 3] = [AlignTo::Canvas, AlignTo::Selection, AlignTo::Primary];
 
     pub fn label(self) -> &'static str {
         match self {
             AlignTo::Canvas => tr("Холст"),
-            AlignTo::Primary => tr("Основная часть"),
+            AlignTo::Primary => tr("Последняя выбранная"),
             AlignTo::Selection => tr("Выделение"),
         }
     }

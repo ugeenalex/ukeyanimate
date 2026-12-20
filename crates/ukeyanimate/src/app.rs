@@ -50,7 +50,7 @@ struct ExportDialog {
 }
 
 /// Ширина всплывающего раздела у полосы слева от «Свойств».
-const DOCK_POPOVER_W: f32 = 290.0;
+const DOCK_POPOVER_W: f32 = 340.0;
 /// Самая узкая панель «Свойств».
 const RIGHT_MIN: f32 = 380.0;
 

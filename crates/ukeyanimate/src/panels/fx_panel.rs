@@ -157,9 +157,10 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
     }
     ui.add_space(4.0);
     let mut changed = false;
-    let slider_w = (ui.available_width() - theme::LABEL_W - 100.0).max(60.0);
+    // ползунки и поля — по той же сетке, что в «Свойствах»
+    widgets::fit_fields(ui);
     let mut pct = |ui: &mut Ui, name: &str, v: &mut f32, lo: f32, hi: f32, doc: &mut Document| {
-        let r = row(ui, name, |ui| widgets::percent_slider(ui, v, lo..=hi, slider_w));
+        let r = row(ui, name, |ui| widgets::percent_slider(ui, v, lo..=hi));
         doc.track(&r);
         changed |= r.changed();
     };
@@ -177,12 +178,12 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             });
         }
         FxTab::Blur => {
-            let r = row(ui, tr("Радиус"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1, slider_w));
+            let r = row(ui, tr("Радиус"), |ui| widgets::px_slider(ui, &mut e.blur, 50.0, 1));
             doc.track(&r);
             changed |= r.changed();
         }
         FxTab::Pixelate => {
-            let r = row(ui, tr("Размер пикселя"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0, slider_w));
+            let r = row(ui, tr("Размер пикселя"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0));
             doc.track(&r);
             if r.changed() {
                 e.pixelate = e.pixelate.max(1.0);
@@ -245,7 +246,10 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 doc.track(&r);
                 changed |= r.changed();
                 let mut deg = e.shadow.angle.to_degrees().rem_euclid(360.0);
-                let r = ui.add(uare_ui::number::Slider::new(&mut deg, 0.0..=360.0).unit("°").fixed_decimals(0).width((slider_w - 48.0).max(40.0)));
+                // круг и дорожка — в первой колонке, поле — во второй
+                let lead = r.rect.width() + ui.spacing().item_spacing.x;
+                let slider = uare_ui::number::Slider::new(&mut deg, 0.0..=360.0).unit("°").fixed_decimals(0).lead(lead);
+                let r = ui.add(slider);
                 doc.track(&r);
                 if r.changed() {
                     e.shadow.angle = deg.to_radians();
@@ -274,7 +278,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 }
             });
             for (name, v, hi) in [(tr("Расстояние"), &mut e.shadow.distance, 100.0), (tr("Размытие"), &mut e.shadow.blur, 50.0)] {
-                let r = row(ui, name, |ui| widgets::px_slider(ui, v, hi, 0, slider_w));
+                let r = row(ui, name, |ui| widgets::px_slider(ui, v, hi, 0));
                 doc.track(&r);
                 changed |= r.changed();
             }
@@ -287,12 +291,12 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 }
                 changed |= r.changed();
             });
-            let r = row(ui, tr("Толщина"), |ui| widgets::px_slider(ui, &mut e.outline.width, 30.0, 1, slider_w));
+            let r = row(ui, tr("Толщина"), |ui| widgets::px_slider(ui, &mut e.outline.width, 30.0, 1));
             doc.track(&r);
             changed |= r.changed();
             row(ui, tr("Положение"), |ui| {
                 let opts = [(OutlinePos::Outside, tr("Снаружи")), (OutlinePos::Center, tr("Посередине")), (OutlinePos::Inside, tr("Внутри"))];
-                if widgets::segmented(ui, &mut e.outline.position, &opts).changed() {
+                if uare_ui::controls::segmented_grid(ui, &mut e.outline.position, &opts).changed() {
                     doc.checkpoint();
                     changed = true;
                 }
