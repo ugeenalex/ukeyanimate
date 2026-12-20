@@ -269,12 +269,16 @@ impl Timeline {
     fn zoom_controls(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let ui = &mut child;
-        let mut pct = self.frame_w / BASE_FRAME_W * 100.0;
-        if widgets::num_w(ui, &mut pct, "", " %", 1.0, 0, 70.0).on_hover_text(tr("Масштаб кадров (Ctrl+колесо)")).changed() {
-            self.frame_w = (pct / 100.0 * BASE_FRAME_W).clamp(MIN_FRAME_W, MAX_FRAME_W);
+        // масштаб кадров — общий ползунок uare-ui: дорожка, поле и «%» за ним
+        let k = 100.0 / BASE_FRAME_W;
+        let mut pct = self.frame_w * k;
+        let slider = uare_ui::number::Slider::new(&mut pct, MIN_FRAME_W * k..=MAX_FRAME_W * k)
+            .unit("%")
+            .fixed_decimals(0)
+            .width((ui.available_width() - 90.0).max(40.0));
+        if ui.add(slider).on_hover_text(tr("Масштаб кадров (Ctrl+колесо)")).changed() {
+            self.frame_w = (pct / k).clamp(MIN_FRAME_W, MAX_FRAME_W);
         }
-        ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(40.0);
-        ui.add(egui::Slider::new(&mut self.frame_w, MIN_FRAME_W..=MAX_FRAME_W).show_value(false));
     }
 
     /// Панель над таймлайном в три зоны: слева onion skin, предпросмотр и ключ; по центру

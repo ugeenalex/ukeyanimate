@@ -247,6 +247,7 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Текущий кадр", "Current frame"),
     ("Время от начала при {} fps", "Time from start at {} fps"),
     ("Таймлайн и слои", "Timeline and layers"),
+    ("Трансформация", "Transform"),
     (
         "Длина анимации. Конец — синий маркер на линейке, двойной клик по нему — к последнему ключу",
         "Animation length. The end is the blue marker on the ruler; double-click it to snap to the last key",

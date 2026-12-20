@@ -51,6 +51,8 @@ struct ExportDialog {
 
 /// Ширина всплывающего раздела у полосы слева от «Свойств».
 const DOCK_POPOVER_W: f32 = 290.0;
+/// Самая узкая панель «Свойств».
+const RIGHT_MIN: f32 = 380.0;
 
 pub struct App {
     // ---- активная вкладка (остальные припаркованы в `tabs`) ----
@@ -1011,6 +1013,8 @@ impl eframe::App for App {
         let inner = egui::Rect::from_min_max(area.min + egui::vec2(ruler, ruler), area.max);
         let before = self.settings.panels;
         let (mut dl, mut dr, mut db) = (before.left.dock(), before.right.dock(), before.bottom.dock());
+        // поля «Свойств» по сетке с обозначениями и единицами не помещаются в панель уже RIGHT_MIN
+        dr.size = dr.size.max(RIGHT_MIN);
         let place = uare_ui::float::place(inner, dl, dr, Some(db));
         // полоса разделов — слева от «Свойств» (под их значком, если свёрнуты); свободная часть
         // кончается у неё
@@ -1044,7 +1048,7 @@ impl eframe::App for App {
             tr("Свойства"),
             true,
             uare_ui::icons::SIDEBAR_RIGHT,
-            300.0..=560.0,
+            RIGHT_MIN..=600.0,
             |ui, _| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     // содержимое не должно расширять панель

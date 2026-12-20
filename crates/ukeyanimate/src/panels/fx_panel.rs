@@ -245,8 +245,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 doc.track(&r);
                 changed |= r.changed();
                 let mut deg = e.shadow.angle.to_degrees().rem_euclid(360.0);
-                ui.spacing_mut().slider_width = (slider_w - 48.0).max(40.0);
-                let r = ui.add(egui::Slider::new(&mut deg, 0.0..=360.0).suffix("°").fixed_decimals(0));
+                let r = ui.add(uare_ui::number::Slider::new(&mut deg, 0.0..=360.0).unit("°").fixed_decimals(0).width((slider_w - 48.0).max(40.0)));
                 doc.track(&r);
                 if r.changed() {
                     e.shadow.angle = deg.to_radians();

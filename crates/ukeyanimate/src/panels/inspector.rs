@@ -49,6 +49,9 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
             },
         );
     } else if let Some(id) = part {
+        // «Трансформация» — только положение, размер, масштаб, поворот и центр вращения (как в
+        // UDrawThis); имя, спрайт, видимость, порядок и easing — в карточке части
+        widgets::card(ui, "sec-transform", tr("Трансформация"), |_| {}, |ui| transform_rows(ui, doc, tex, &ctx, id, st));
         let title = tf("Часть: {}", &[&(doc.project.rig.parts[id].name)]);
         widgets::card(
             ui,
@@ -63,8 +66,8 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
                     doc.project.rig.parts[id].name = name;
                 }
                 sprite_rows(ui, doc, tex, &ctx, id, &mut action);
-                transform_rows(ui, doc, tex, &ctx, id, st);
                 misc_rows(ui, doc, id);
+                easing_row(ui, doc, id);
             },
         );
         if doc.state.is_some() {
@@ -319,8 +322,10 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
     if pchanged {
         doc.set_pivot(id, Vec2::new(pivot.x, pivot.y));
     }
+}
 
-    // easing ключа на текущем кадре
+/// Easing ключа на текущем кадре — если на нём есть ключ.
+fn easing_row(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
     if let Some(si) = doc.state {
         let frame = doc.frame;
         let current = doc.project.rig.states[si].tracks.get(id).and_then(|tr| tr.easing_at(frame));
