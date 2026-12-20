@@ -273,22 +273,25 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             t.rot = deg.to_radians();
             changed = true;
         }
-        // значки плотнее, чтобы строка не распирала панель
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (src, hint, turn) in
-            [(icons::ROTATE_CCW, tr("Повернуть на 90° против часовой"), -90.0_f32), (icons::ROTATE_CW, tr("Повернуть на 90° по часовой"), 90.0)]
-        {
-            if icons::button(ui, src, hint).clicked() {
+        // поворот на 90° и отражения — ряд значков ровно во вторую колонку сетки
+        let hit = widgets::icon_row(
+            ui,
+            &[
+                (icons::ROTATE_CCW, tr("Повернуть на 90° против часовой")),
+                (icons::ROTATE_CW, tr("Повернуть на 90° по часовой")),
+                (icons::FLIP_H, tr("Отразить по горизонтали")),
+                (icons::FLIP_V, tr("Отразить по вертикали")),
+            ],
+        );
+        match hit {
+            Some(i @ (0 | 1)) => {
                 doc.checkpoint();
-                t.rot += turn.to_radians();
+                t.rot += if i == 0 { -90.0_f32 } else { 90.0 }.to_radians();
                 changed = true;
             }
-        }
-        if icons::button(ui, icons::FLIP_H, tr("Отразить по горизонтали")).clicked() {
-            flip_axis = Some(true);
-        }
-        if icons::button(ui, icons::FLIP_V, tr("Отразить по вертикали")).clicked() {
-            flip_axis = Some(false);
+            Some(2) => flip_axis = Some(true),
+            Some(3) => flip_axis = Some(false),
+            _ => {}
         }
     });
 
