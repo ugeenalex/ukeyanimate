@@ -248,34 +248,44 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
         });
     }
 
-    row(ui, tr("Масштаб"), |ui| {
-        let mut sx = t.scale.x * 100.0;
-        let mut sy = t.scale.y * 100.0;
-        let rx = num(ui, &mut sx, "", " %", 0.5, 1);
-        doc.track(&rx);
-        let ry = num(ui, &mut sy, "", " %", 0.5, 1);
-        doc.track(&ry);
-        if rx.changed() {
-            let k = sx / 100.0 / if t.scale.x.abs() < 1e-4 { 1e-4 } else { t.scale.x };
-            t.scale.x = sx / 100.0;
-            if st.scale_lock {
-                t.scale.y *= k;
+    let mut toggled = false;
+    // замок — в конце колонки подписи
+    let lock = st.scale_lock;
+    widgets::row_tool(
+        ui,
+        tr("Масштаб"),
+        |ui| {
+            let src = if lock { icons::LOCK } else { icons::LOCK_OPEN };
+            toggled = widgets::icon_toggle(ui, src, lock, tr("Пропорционально")).clicked();
+        },
+        |ui| {
+            let mut sx = t.scale.x * 100.0;
+            let mut sy = t.scale.y * 100.0;
+            let rx = num(ui, &mut sx, "", " %", 0.5, 1);
+            doc.track(&rx);
+            let ry = num(ui, &mut sy, "", " %", 0.5, 1);
+            doc.track(&ry);
+            if rx.changed() {
+                let k = sx / 100.0 / if t.scale.x.abs() < 1e-4 { 1e-4 } else { t.scale.x };
+                t.scale.x = sx / 100.0;
+                if st.scale_lock {
+                    t.scale.y *= k;
+                }
+                changed = true;
             }
-            changed = true;
-        }
-        if ry.changed() {
-            let k = sy / 100.0 / if t.scale.y.abs() < 1e-4 { 1e-4 } else { t.scale.y };
-            t.scale.y = sy / 100.0;
-            if st.scale_lock {
-                t.scale.x *= k;
+            if ry.changed() {
+                let k = sy / 100.0 / if t.scale.y.abs() < 1e-4 { 1e-4 } else { t.scale.y };
+                t.scale.y = sy / 100.0;
+                if st.scale_lock {
+                    t.scale.x *= k;
+                }
+                changed = true;
             }
-            changed = true;
-        }
-        let src = if st.scale_lock { icons::LOCK } else { icons::LOCK_OPEN };
-        if widgets::icon_toggle(ui, src, st.scale_lock, tr("Пропорционально")).clicked() {
-            st.scale_lock = !st.scale_lock;
-        }
-    });
+        },
+    );
+    if toggled {
+        st.scale_lock = !st.scale_lock;
+    }
 
     // поворот: поле, ±90° и отражения — как в UDrawThis
     let mut flip_axis = None;
@@ -322,20 +332,27 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
     let mut pivot = doc.project.rig.parts[id].pivot;
     let mut pchanged = false;
     // поля — в колонке полей, как у «Масштаба» выше
-    row(ui, tr("Центр"), |ui| {
-        for (v, p) in [(&mut pivot.x, "X"), (&mut pivot.y, "Y")] {
-            let r = num(ui, v, p, "", 0.5, 1);
-            doc.track(&r);
-            pchanged |= r.changed();
-        }
-        if icons::enabled_button(ui, size.is_some(), icons::RESET, tr("Сбросить в центр изображения")).clicked() {
-            doc.checkpoint();
-            if let Some(sz) = size {
-                pivot = sz * 0.5;
-                pchanged = true;
+    let mut reset = false;
+    // «сбросить» — в конце колонки подписи: колонки полей не выступают за карточку
+    widgets::row_tool(
+        ui,
+        tr("Центр"),
+        |ui| reset = icons::enabled_button(ui, size.is_some(), icons::RESET, tr("Сбросить в центр изображения")).clicked(),
+        |ui| {
+            for (v, p) in [(&mut pivot.x, "X"), (&mut pivot.y, "Y")] {
+                let r = num(ui, v, p, "", 0.5, 1);
+                doc.track(&r);
+                pchanged |= r.changed();
             }
+        },
+    );
+    if reset {
+        doc.checkpoint();
+        if let Some(sz) = size {
+            pivot = sz * 0.5;
+            pchanged = true;
         }
-    });
+    }
     if pchanged {
         doc.set_pivot(id, Vec2::new(pivot.x, pivot.y));
     }
