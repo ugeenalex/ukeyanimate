@@ -43,7 +43,8 @@ impl Preview {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(tf("{}×{} · кадр {}", &[&(self.size[0]), &(self.size[1]), &(doc.frame + 1)])).color(theme::p().text_weak));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(uare_ui::controls::Switch::new(&mut self.checker, tr("шахматка")));
+                        uare_ui::controls::switch(ui, &mut self.checker);
+                        ui.label(tr("Фон"));
                     });
                 });
                 let avail = ui.available_size();

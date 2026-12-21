@@ -33,7 +33,7 @@ fn hint(tab: FxTab) -> Option<&'static str> {
     match tab {
         FxTab::Blur => Some(tr("Действует и на вложенные слои; анимируется ключами в состояниях")),
         FxTab::Pixelate => Some(tr("Сетка — от угла холста, общая для всех слоёв; анимируется ключами в состояниях")),
-        FxTab::Gradient => Some(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте. У папки маска всегда действует на всё содержимое.")),
+        FxTab::Gradient => Some(tr("Непрозрачно у начала, прозрачно у конца. Тяните маркеры во вьюпорте. «Дочерние» вкл. — затухают и вложенные слои; у папки маска всегда действует на всё содержимое.")),
         FxTab::Shadow => Some(tr("Тень слоя вместе с содержимым; «Дочерние» выкл. — только от самого слоя, у папки — всегда от содержимого. «Обрезка» — тень видна только поверх того, что ниже по Z.")),
         FxTab::Outline => Some(tr("Обводка по силуэту слоя вместе с содержимым; «Дочерние» выкл. — только сам слой, у папки — всегда по содержимому.")),
         _ => None,
@@ -181,7 +181,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             changed |= r.changed();
         }
         FxTab::Pixelate => {
-            let r = row(ui, tr("Размер пикселя"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0));
+            let r = row(ui, tr("Размер"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0));
             doc.track(&r);
             if r.changed() {
                 e.pixelate = e.pixelate.max(1.0);
@@ -210,7 +210,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.gradient.affect_children || !has_sprite;
-                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже затухают")));
+                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, ""));
                 if r.changed() {
                     doc.checkpoint();
                     e.gradient.affect_children = v;
@@ -255,7 +255,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.shadow.children || !has_sprite;
-                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("тоже отбрасывают")));
+                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, ""));
                 if r.changed() {
                     doc.checkpoint();
                     e.shadow.children = v;
@@ -263,7 +263,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
                 }
             });
             row(ui, tr("Обрезка"), |ui| {
-                let r = ui.add(widgets::Switch::new(&mut e.shadow.clip, tr("по слоям ниже")));
+                let r = ui.add(widgets::Switch::new(&mut e.shadow.clip, ""));
                 if r.changed() {
                     doc.checkpoint();
                     changed = true;
@@ -296,7 +296,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
             let has_sprite = doc.project.rig.parts[id].sprite.is_some();
             row(ui, tr("Дочерние"), |ui| {
                 let mut v = e.outline.children || !has_sprite;
-                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, tr("входят в силуэт")));
+                let r = ui.add_enabled(has_sprite, widgets::Switch::new(&mut v, ""));
                 if r.changed() {
                     doc.checkpoint();
                     e.outline.children = v;

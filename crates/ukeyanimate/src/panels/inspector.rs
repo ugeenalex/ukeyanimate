@@ -106,7 +106,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
                     doc.project.rig.states[si].name = name;
                 }
                 let mut looped = doc.project.rig.states[si].looped;
-                if row(ui, tr("Повтор"), |ui| ui.add(widgets::Switch::new(&mut looped, tr("цикл")))).changed() {
+                if row(ui, tr("Повтор"), |ui| ui.add(widgets::Switch::new(&mut looped, ""))).changed() {
                     doc.checkpoint();
                     doc.project.rig.states[si].looped = looped;
                 }
@@ -347,7 +347,7 @@ fn easing_row(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
         let frame = doc.frame;
         let current = doc.project.rig.states[si].tracks.get(id).and_then(|tr| tr.easing_at(frame));
         if let Some(cur) = current {
-            row(ui, tr("Easing ключа"), |ui| {
+            row(ui, tr("Easing"), |ui| {
                 let mut e = cur;
                 let opts = Easing::ALL.map(|e| (e, easing_icon(e), e.label()));
                 if widgets::segmented_icons(ui, &mut e, &opts).changed() {
@@ -425,7 +425,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
             changed |= r.changed();
         }
     });
-    row(ui, tr("Начало 0,0"), |ui| {
+    row(ui, tr("Начало"), |ui| {
         for (v, p) in [(&mut c.origin.x, "X"), (&mut c.origin.y, "Y")] {
             let r = num(ui, v, p, "", 1.0, 0);
             doc.track(&r);
@@ -446,7 +446,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
             }
         }
     });
-    let r = row(ui, tr("Экспорт"), |ui| ui.add(widgets::Switch::new(&mut export_canvas, tr("по холсту"))));
+    let r = row(ui, tr("По холсту"), |ui| ui.add(widgets::Switch::new(&mut export_canvas, "")));
     if r.changed() {
         doc.checkpoint();
         changed = true;
@@ -637,7 +637,7 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
             let r = row(ui, tr("Пикселизация"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0));
             doc.track(&r);
             changed |= r.changed();
-            row(ui, tr("Цвет тона"), |ui| {
+            row(ui, tr("Тон"), |ui| {
                 let r = ui.color_edit_button_srgb(&mut e.tint);
                 if r.clicked() {
                     doc.checkpoint();
