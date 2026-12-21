@@ -655,7 +655,7 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
             doc.track(&r);
             changed |= r.changed();
             row(ui, tr("Тон"), |ui| {
-                let r = ui.color_edit_button_srgb(&mut e.tint);
+                let r = uare_ui::color::edit_rgb(ui, &mut e.tint);
                 if r.clicked() {
                     doc.checkpoint();
                 }

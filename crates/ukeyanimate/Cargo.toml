@@ -18,7 +18,7 @@ image.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-uare-ui = { git = "https://github.com/ugeenalex/uare-ui", rev = "7f825104a6b3c72d1bfd6de5d95f4d629fdcbd1e" }
+uare-ui = { git = "https://github.com/ugeenalex/uare-ui", rev = "3bbcf12d39414561e7b1cf5df769ac800f2fea8c" }
 rfd = "0.18"
 
 # Перо планшета под Wayland: окно через XWayland (трейты платформы winit); само перо — в uare-ui.

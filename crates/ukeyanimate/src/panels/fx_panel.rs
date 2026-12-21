@@ -168,7 +168,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
         FxTab::Tint => {
             pct(ui, tr("Сила"), &mut e.tint_amount, 0.0, 100.0, doc);
             row(ui, tr("Цвет"), |ui| {
-                let r = ui.color_edit_button_srgb(&mut e.tint);
+                let r = uare_ui::color::edit_rgb(ui, &mut e.tint);
                 if r.clicked() {
                     doc.checkpoint();
                 }
@@ -231,7 +231,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
         FxTab::Shadow => {
             pct(ui, tr("Непрозрачность"), &mut e.shadow.opacity, 0.0, 100.0, doc);
             row(ui, tr("Цвет"), |ui| {
-                let r = ui.color_edit_button_srgb(&mut e.shadow.color);
+                let r = uare_ui::color::edit_rgb(ui, &mut e.shadow.color);
                 if r.clicked() {
                     doc.checkpoint();
                 }
@@ -277,7 +277,7 @@ fn settings(ui: &mut Ui, doc: &mut Document, tex: &mut TextureCache, id: PartId)
         }
         FxTab::Outline => {
             row(ui, tr("Цвет"), |ui| {
-                let r = ui.color_edit_button_srgb(&mut e.outline.color);
+                let r = uare_ui::color::edit_rgb(ui, &mut e.outline.color);
                 if r.clicked() {
                     doc.checkpoint();
                 }

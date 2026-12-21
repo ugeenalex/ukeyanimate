@@ -186,8 +186,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let mut c = cell(ui, rect, i, o);
     let mut rgb = [r, g, b];
     c.scope(|ui| {
-        ui.spacing_mut().interact_size = egui::vec2(14.0, 14.0);
-        if ui.color_edit_button_srgb(&mut rgb).on_hover_text(tr("Цвет слоя")).changed() {
+        if uare_ui::color::edit_marker(ui, &mut rgb, 12.0).on_hover_text(tr("Цвет слоя")).changed() {
             acts.push(RowAction::Color(id, rgb));
         }
     });
