@@ -468,7 +468,8 @@ impl Timeline {
             let y = grid.top() + row as f32 * theme::LAYER_H;
             let rr = Rect::from_min_size(Pos2::new(grid.left(), y), Vec2::new(grid.width(), theme::LAYER_H));
             if doc.is_selected(*id) {
-                painter.rect_filled(rr, 0.0, theme::p().selection.gamma_multiply(0.45));
+                // та же «таблетка», что у строки слоя слева
+                painter.rect_filled(uare_ui::widgets::row_pill(rr), uare_ui::theme::RADIUS, theme::p().selection.gamma_multiply(0.45));
             }
             painter.line_segment([rr.left_bottom(), rr.right_bottom()], Stroke::new(1.0, theme::p().bg));
 

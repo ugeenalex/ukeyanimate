@@ -1,4 +1,4 @@
-use egui::{Pos2, Rect, Sense, Stroke, Ui};
+use egui::{Pos2, Rect, Sense, Ui};
 
 use crate::document::Document;
 use crate::i18n::{tf, tr};
@@ -102,17 +102,9 @@ fn state_row(ui: &mut Ui, name: &str, info: &str, active: bool, focus: bool, bas
     let selected = active && focus;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::LAYER_H), Sense::click());
     let p = ui.painter_at(rect);
-    let bg = if selected {
-        theme::p().selection
-    } else if resp.hovered() {
-        theme::p().row_hover
-    } else {
-        theme::p().row
-    };
-    p.rect_filled(rect, 0.0, bg);
-    p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::p().bg));
-    let stripe = if active { theme::p().accent } else { theme::p().separator };
-    p.rect_filled(Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())), 0.0, stripe);
+    // как строки слоёв: без полосы слева и линий; активное состояние при фокусе на слоях —
+    // приглушённой «таблеткой»
+    uare_ui::widgets::paint_row(&p, rect, resp.hovered(), selected, active && !selected);
 
     let icon_rect = Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), egui::vec2(16.0, 16.0));
     egui::Image::new(if base { icons::BASE } else { icons::STATE }).tint(theme::p().text_weak).paint_at(ui, icon_rect);

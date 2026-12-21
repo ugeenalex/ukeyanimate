@@ -111,15 +111,8 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let pointer_y = ui.ctx().pointer_interact_pos().map(|p| p.y);
     let drop_hover = o.reparent && resp.dnd_hover_payload::<PartId>().is_some_and(|src| *src != id);
     let zone = pointer_y.map(|y| drop_zone(rect, y)).unwrap_or(DropZone::Inside);
-    let bg = if selected {
-        theme::p().selection
-    } else if resp.hovered() {
-        theme::p().row_hover
-    } else {
-        theme::p().row
-    };
-    painter.rect_filled(rect, 0.0, bg);
-    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::p().bg));
+    // без полосы цвета слоя и линий: цвет — круглым маркером справа, выделение — «таблеткой»
+    uare_ui::widgets::paint_row(&painter, rect, resp.hovered(), selected, false);
     if drop_hover {
         // подсказка, куда встанет строка: линия сверху/снизу или рамка «внутрь»
         let s = Stroke::new(2.0, theme::p().accent);
@@ -127,10 +120,11 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
         match zone {
             DropZone::Before => painter.line_segment([Pos2::new(x0, rect.top() + 1.0), Pos2::new(rect.right(), rect.top() + 1.0)], s),
             DropZone::After => painter.line_segment([Pos2::new(x0, rect.bottom() - 1.0), Pos2::new(rect.right(), rect.bottom() - 1.0)], s),
-            DropZone::Inside => painter.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, theme::p().accent), egui::StrokeKind::Inside),
+            DropZone::Inside => {
+                painter.rect_stroke(uare_ui::widgets::row_pill(rect), uare_ui::theme::RADIUS, Stroke::new(1.5, theme::p().accent), egui::StrokeKind::Inside)
+            }
         };
     }
-    painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())), 0.0, color);
 
     // стрелка свёртки (только у частей с детьми), иконка типа и имя
     let x_arrow = rect.left() + 8.0 + if o.indent { depth as f32 * 16.0 } else { 0.0 };
