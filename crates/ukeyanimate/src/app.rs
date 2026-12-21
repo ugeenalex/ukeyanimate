@@ -50,9 +50,9 @@ struct ExportDialog {
 }
 
 /// Ширина всплывающего раздела у полосы слева от «Свойств».
-const DOCK_POPOVER_W: f32 = 340.0;
+const DOCK_POPOVER_W: f32 = 360.0;
 /// Самая узкая панель «Свойств».
-const RIGHT_MIN: f32 = 380.0;
+const RIGHT_MIN: f32 = 420.0;
 
 pub struct App {
     // ---- активная вкладка (остальные припаркованы в `tabs`) ----
@@ -435,22 +435,20 @@ impl App {
         }
         self.request_export_preview(&mut d);
         // вкладки — раскладка результата; у каждой свои подсказки, общие настройки состояний и области
-        let tabs = [uare_ui::export::Tab { label: tr("Лист спрайтов"), enabled: true }, uare_ui::export::Tab { label: tr("Кадры PNG"), enabled: true }];
+        let tabs = [
+            uare_ui::export::Tab {
+                label: tr("Лист спрайтов"), enabled: true, help: tr("Все кадры состояния одной сеткой в один PNG + JSON с размерами")
+            },
+            uare_ui::export::Tab {
+                label: tr("Кадры PNG"), enabled: true, help: tr("Каждый кадр — отдельный PNG в папке состояния + JSON")
+            },
+        ];
         let mut tab = usize::from(self.doc.project.export_layout == ExportLayout::Frames);
         let mut preview = std::mem::take(&mut d.preview);
-        let action = uare_ui::export::window(ctx, &tabs, &mut tab, &mut d.dir, uare_ui::export::Dest::Folder, &mut preview, |ui, tab| {
-            widgets::fit_fields(ui);
-            let hint = if tab == 0 {
-                tr("Все кадры состояния одной сеткой в один PNG + JSON с размерами")
-            } else {
-                tr("Каждый кадр — отдельный PNG в папке состояния + JSON")
-            };
-            // что делает вкладка — в «?», не строкой
-            // строка фиксированной высоты: `with_layout` в окне занимал бы всю высоту экрана
-            let row = egui::vec2(ui.available_width(), 22.0);
-            ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::help(ui, hint));
+        let action = uare_ui::export::window(ctx, &tabs, &mut tab, &mut d.dir, uare_ui::export::Dest::Folder, &mut preview, |ui, _| {
+            use uare_ui::export::{setting, setting_switch, setting_wide};
             let p = &mut self.doc.project;
-            widgets::row(ui, tr("Состояния"), |ui| {
+            setting_wide(ui, tr("Состояния"), |ui| {
                 let current = match &state_name {
                     Some(name) => tf("Текущее: {}", &[&name]),
                     None => tr("Текущее (не выбрано)").to_owned(),
@@ -458,22 +456,10 @@ impl App {
                 let all = tf("Все ({})", &[&n_states]);
                 widgets::segmented_with(ui, &mut d.all, &[(false, &current, state_name.is_some()), (true, &all, true)]);
             });
-            widgets::row(ui, tr("Область"), |ui| {
-                ui.add(widgets::Switch::new(&mut p.export_canvas, tr("по холсту")));
-            });
+            setting_switch(ui, tr("По холсту"), &mut p.export_canvas);
             if !p.export_canvas {
-                widgets::row(ui, tr("Отступ"), |ui| {
-                    widgets::int(ui, &mut self.trim_padding, "", " px", 0..=64, 90.0);
-                });
+                setting(ui, tr("Отступ"), |ui| widgets::int(ui, &mut self.trim_padding, "", " px", 0..=64, uare_ui::widgets::field_w(ui)));
             }
-            ui.add_space(4.0);
-            let states = if d.all { n_states } else { 1 };
-            let files = if tab == 0 {
-                tf("Будет записано: {} PNG + {} JSON", &[&states, &states])
-            } else {
-                tf("Будет записано: папок с кадрами {} + {} JSON", &[&states, &states])
-            };
-            ui.label(egui::RichText::new(files).color(theme::p().text_weak));
         });
         d.preview = preview;
         let layout = if tab == 0 { ExportLayout::SpriteSheet } else { ExportLayout::Frames };
@@ -948,7 +934,7 @@ impl App {
         }
         let Some(after) = self.pending.clone() else { return };
         let mut choice = None;
-        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("unsaved")).frame(uare_ui::theme::modal_frame(ctx)).show(ctx, |ui| {
             ui.heading(tr("Есть несохранённые изменения"));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -1030,11 +1016,11 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
 
-        let bar = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin::symmetric(8, 4));
+        let bar = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin::symmetric(16, 4));
         egui::Panel::top("menu").frame(bar).show(ui, |ui| self.menu(ui));
         // вкладки видны, если есть что открыть, — и над стартовым экраном тоже
         if self.start.is_none() || self.has_work() {
-            let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 0 });
+            let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin { left: 12, right: 12, top: 2, bottom: 0 });
             let infos = self.tab_infos();
             // над стартовым экраном ни одна вкладка не подсвечена
             let active = self.start.is_none().then_some(self.active);
@@ -1147,7 +1133,7 @@ impl eframe::App for App {
                 uare_ui::icons::BOTTOMBAR,
                 140.0..=700.0,
                 |ui, dock| {
-                    egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 6 }).show(ui, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 20, right: 20, top: 8, bottom: 16 }).show(ui, |ui| {
                         t_action = self.timeline.ui(ui, &mut self.doc, &mut self.textures, &mut self.onion, &mut self.preview.open, dock);
                     });
                 },
