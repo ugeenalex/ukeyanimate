@@ -54,6 +54,10 @@ pub struct Project {
     /// `true` — экспорт по холсту, `false` — по границам содержимого.
     #[serde(default = "default_true")]
     pub export_canvas: bool,
+    /// Фон холста (sRGB, без премультипликации): виден во вьюпорте и заливает кадры экспорта.
+    /// `None` — прозрачный (шахматка во вьюпорте).
+    #[serde(default)]
+    pub background: Option<[u8; 4]>,
     #[serde(default)]
     pub guides: Guides,
     /// Последняя папка экспорта (относительно файла проекта, если внутри него).
@@ -75,6 +79,7 @@ impl Default for Project {
             fps: 12,
             canvas: Canvas::default(),
             export_canvas: true,
+            background: None,
             guides: Guides::default(),
             export_dir: None,
             export_layout: Default::default(),

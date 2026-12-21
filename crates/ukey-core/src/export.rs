@@ -645,11 +645,13 @@ pub struct ExportOptions {
     pub layout: ExportLayout,
     /// Начало сетки пикселизации в мире (левый верхний угол холста).
     pub grid: Vec2,
+    /// Фон кадров (фон холста проекта); `None` — прозрачные.
+    pub background: Option<[u8; 4]>,
 }
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        Self { area: ExportArea::Trim { padding: 2 }, layout: ExportLayout::SpriteSheet, grid: Vec2::ZERO }
+        Self { area: ExportArea::Trim { padding: 2 }, layout: ExportLayout::SpriteSheet, grid: Vec2::ZERO, background: None }
     }
 }
 
@@ -698,12 +700,25 @@ pub fn state_layout(rig: &Rig, si: usize, sprites: &SpriteLib, opts: &ExportOpti
 }
 
 /// Кадры состояния в масштабе `scale` (1 — как в экспорте, меньше — для предпросмотра).
-pub fn render_state_frames(rig: &Rig, si: usize, sprites: &SpriteLib, layout: &StateLayout, grid: Vec2, scale: f32) -> Vec<RgbaImage> {
+pub fn render_state_frames(rig: &Rig, si: usize, sprites: &SpriteLib, layout: &StateLayout, opts: &ExportOptions, scale: f32) -> Vec<RgbaImage> {
     let state = &rig.states[si];
     let px = |v: u32| ((v as f32 * scale).round() as u32).max(1);
     let (w, h) = (px(layout.frame_width), px(layout.frame_height));
     let view = Affine2::from_scale(Vec2::splat(scale)) * layout.view;
-    (0..layout.frames).map(|f| render_items(&rig.evaluate(Some(state), f as f32), sprites, view, w, h, grid)).collect()
+    (0..layout.frames)
+        .map(|f| {
+            let img = render_items(&rig.evaluate(Some(state), f as f32), sprites, view, w, h, opts.grid);
+            match opts.background {
+                // кадр поверх фона холста
+                Some(bg) => {
+                    let mut out = RgbaImage::from_pixel(w, h, image::Rgba(bg));
+                    image::imageops::overlay(&mut out, &img, 0, 0);
+                    out
+                }
+                None => img,
+            }
+        })
+        .collect()
 }
 
 /// Лист спрайтов из кадров: сетка `columns`, по строкам.
@@ -727,7 +742,7 @@ pub fn export_state(rig: &Rig, si: usize, fps: u32, sprites: &SpriteLib, out_dir
     let sheet_mode = opts.layout == ExportLayout::SpriteSheet;
     let name = sanitize(&state.name);
     std::fs::create_dir_all(out_dir)?;
-    let frames = render_state_frames(rig, si, sprites, &layout, opts.grid, 1.0);
+    let frames = render_state_frames(rig, si, sprites, &layout, opts, 1.0);
 
     let mut frame_files = Vec::new();
     let image_name = if sheet_mode {
@@ -812,6 +827,25 @@ mod tests {
         assert_eq!(sheet.width(), meta.frame_width * 2);
         // первый кадр: квадрат в левом верхнем углу (с отступом)
         assert_eq!(sheet.get_pixel(3, 3)[3], 255);
+    }
+
+    #[test]
+    fn background_fills_frames() {
+        let mut rig = Rig::default();
+        rig.add_part("box", Some("box".into()), Vec2::ZERO, None);
+        rig.states.push(State::new("idle", 1));
+        let mut lib = SpriteLib::new();
+        lib.insert("box".into(), RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])));
+        let opts = ExportOptions {
+            area: ExportArea::Rect { min: Vec2::new(-8.0, -8.0), width: 16, height: 16 },
+            background: Some([0, 0, 255, 255]),
+            ..ExportOptions::default()
+        };
+        let layout = state_layout(&rig, 0, &lib, &opts).unwrap();
+        let frames = render_state_frames(&rig, 0, &lib, &layout, &opts, 1.0);
+        // угол — фон, середина — спрайт поверх фона
+        assert_eq!(frames[0].get_pixel(0, 0).0, [0, 0, 255, 255]);
+        assert_eq!(frames[0].get_pixel(8, 8).0, [255, 0, 0, 255]);
     }
 
     #[test]

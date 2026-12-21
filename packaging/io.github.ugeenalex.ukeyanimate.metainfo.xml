@@ -13,6 +13,7 @@
   <url type="homepage">https://github.com/ugeenalex/ukeyanimate</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.50" date="2026-12-21"/>
     <release version="0.1.49" date="2026-12-21"/>
     <release version="0.1.48" date="2026-12-20"/>
     <release version="0.1.47" date="2026-12-20"/>

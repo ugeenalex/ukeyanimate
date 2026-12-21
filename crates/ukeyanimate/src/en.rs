@@ -168,6 +168,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Easing ключа", "Key easing"),
     ("Видимость", "Visible"),
     ("Z-index", "Z-index"),
+    ("прозрачный", "transparent"),
+    ("Фон", "Background"),
     ("Привязка (Ctrl+Shift+;)", "Snapping (Ctrl+Shift+;)"),
     ("Холст — края, центр и точка 0,0; объекты — углы, центры и точки вращения других частей; пиксели — позиция и точка вращения встают на целые пиксели. Alt при перетаскивании — временно без привязки.", "Canvas: edges, center and the 0,0 point; objects: corners, centers and pivots of other parts; pixels: position and pivot land on whole pixels. Hold Alt while dragging to skip snapping."),
     ("Начало 0,0", "Origin 0,0"),

@@ -604,7 +604,7 @@ impl Document {
         let c = self.project.canvas;
         let area =
             if self.project.export_canvas { ExportArea::Rect { min: c.world_min(), width: c.width, height: c.height } } else { ExportArea::Trim { padding } };
-        ExportOptions { area, layout: self.project.export_layout, grid: c.world_min() }
+        ExportOptions { area, layout: self.project.export_layout, grid: c.world_min(), background: self.project.background }
     }
 
     /// Папка экспорта: сохранённая в проекте или `export` рядом с файлом проекта.
@@ -661,7 +661,7 @@ pub fn export_preview(project: &Project, lib: &SpriteLib, only: Option<usize>, o
             }
         };
         let [w, h] = layout.image_size();
-        let frames = render_state_frames(rig, si, lib, &layout, opts.grid, preview_scale(w.max(h)));
+        let frames = render_state_frames(rig, si, lib, &layout, opts, preview_scale(w.max(h)));
         let name = sanitize(&state.name);
         let (file, images) = if opts.layout == ExportLayout::SpriteSheet {
             (format!("{name}.png"), vec![sheet(&frames, layout.columns)])

@@ -929,7 +929,17 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
     let max = to_pos(view.transform_point2(c.world_min() + c.size()));
     let r = Rect::from_min_max(min, max);
     let active = doc.project.export_canvas;
-    painter.rect_filled(r, 0.0, if active { crate::theme::p().canvas } else { crate::theme::p().canvas_off });
+    match doc.project.background {
+        // фон проекта — как он ляжет в экспорт
+        Some([cr, cg, cb, ca]) => {
+            paint_checker(painter, r);
+            painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(cr, cg, cb, ca));
+        }
+        None => {
+            painter.rect_filled(r, 0.0, if active { crate::theme::p().canvas } else { crate::theme::p().canvas_off });
+            paint_checker(painter, r);
+        }
+    }
     painter.rect_stroke(
         r,
         0.0,
@@ -947,6 +957,32 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
     let s = Stroke::new(1.0, crate::theme::p().canvas_stroke);
     painter.line_segment([o - egui::vec2(8.0, 0.0), o + egui::vec2(8.0, 0.0)], s);
     painter.line_segment([o - egui::vec2(0.0, 8.0), o + egui::vec2(0.0, 8.0)], s);
+}
+
+/// Шахматка прозрачного холста: клетка 8 px экрана поверх цвета холста, едва заметная.
+fn paint_checker(painter: &egui::Painter, r: Rect) {
+    let cell = 8.0;
+    let tint = Color32::from_white_alpha(if uare_ui::theme::is_light() { 0 } else { 6 });
+    let dark = Color32::from_black_alpha(if uare_ui::theme::is_light() { 14 } else { 0 });
+    let clip = painter.clip_rect().intersect(r);
+    if clip.width() <= 0.0 || clip.height() <= 0.0 {
+        return;
+    }
+    let (x0, y0) = (((clip.left() - r.left()) / cell).floor() as i64, ((clip.top() - r.top()) / cell).floor() as i64);
+    let (x1, y1) = (((clip.right() - r.left()) / cell).ceil() as i64, ((clip.bottom() - r.top()) / cell).ceil() as i64);
+    if (x1 - x0) * (y1 - y0) > 40_000 {
+        return; // очень мелкий масштаб — без шахматки
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if (x + y) % 2 == 0 {
+                continue;
+            }
+            let min = egui::pos2(r.left() + x as f32 * cell, r.top() + y as f32 * cell);
+            let c = Rect::from_min_size(min, egui::vec2(cell, cell)).intersect(r);
+            painter.rect_filled(c, 0.0, if uare_ui::theme::is_light() { dark } else { tint });
+        }
+    }
 }
 
 fn draw_gizmo(painter: &egui::Painter, f: &Frame, color: Color32, locked: bool) {

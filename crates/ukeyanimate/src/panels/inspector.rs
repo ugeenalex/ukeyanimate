@@ -451,6 +451,23 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
         doc.checkpoint();
         changed = true;
     }
+    // фон холста: образец цвета в первой колонке, «прозрачный» — во второй, как в UDrawThis
+    let mut background = doc.project.background;
+    row(ui, tr("Фон"), |ui| {
+        let mut rgba = background.unwrap_or([255, 255, 255, 255]);
+        let mut transparent = background.is_none();
+        if uare_ui::controls::color_swatch(ui, &mut rgba, !transparent).changed() {
+            background = Some(rgba);
+        }
+        ui.add_space(uare_ui::number::SLOT + 4.0);
+        if ui.add(widgets::Switch::new(&mut transparent, tr("прозрачный"))).changed() {
+            background = (!transparent).then_some([255, 255, 255, 255]);
+        }
+    });
+    if background != doc.project.background {
+        doc.project.background = background;
+        doc.touch();
+    }
     row(ui, tr("Частота"), |ui| {
         widgets::int(ui, &mut doc.project.fps, "", " fps", 1..=120, widgets::field_w(ui));
     });
