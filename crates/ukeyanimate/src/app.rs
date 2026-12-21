@@ -411,7 +411,9 @@ impl App {
                 tr("Каждый кадр — отдельный PNG в папке состояния + JSON")
             };
             // что делает вкладка — в «?», не строкой
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::help(ui, hint));
+            // строка фиксированной высоты: `with_layout` в окне занимал бы всю высоту экрана
+            let row = egui::vec2(ui.available_width(), 22.0);
+            ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::help(ui, hint));
             let p = &mut self.doc.project;
             widgets::row(ui, tr("Состояния"), |ui| {
                 let current = match &state_name {
