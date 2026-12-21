@@ -188,6 +188,41 @@ impl App {
         }
     }
 
+    /// Файлы, брошенные на окно: `.ukey` открываются вкладками, картинки, PSD и SVG —
+    /// импортируются в текущий проект.
+    fn handle_drop(&mut self, ctx: &egui::Context) {
+        uare_ui::import::drop_overlay(ctx, tr("Отпустите, чтобы импортировать"));
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if dropped.is_empty() {
+            return;
+        }
+        let (projects, rest): (Vec<PathBuf>, Vec<PathBuf>) =
+            dropped.into_iter().partition(|p| uare_ui::import::extension(p).as_deref() == Some(ukey_core::project::EXTENSION));
+        for p in projects {
+            self.open_path(p);
+        }
+        let files: Vec<PathBuf> = rest.into_iter().filter(|p| uare_ui::import::is_supported(p)).collect();
+        if !files.is_empty() {
+            if self.start.is_some() {
+                self.error(tr("Создайте или откройте проект, чтобы импортировать файлы"));
+            } else {
+                self.import(&files);
+            }
+        }
+    }
+
+    /// Импорт файлов в текущий проект с итогом в строке состояния.
+    fn import(&mut self, paths: &[PathBuf]) {
+        let (n, errors) = self.doc.import_files(paths);
+        match errors.first() {
+            None => self.info(tf("Импортировано частей: {}", &[&n])),
+            Some((path, e)) => {
+                let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                self.error(tf("Не удалось импортировать {}: {}", &[&name, &tr(e.message())]));
+            }
+        }
+    }
+
     fn info(&mut self, msg: impl Into<String>) {
         self.status = Some((msg.into(), false));
     }
@@ -491,10 +526,7 @@ impl App {
                     self.run(after);
                 }
             }
-            JobResult::ImportPicked(paths) if !paths.is_empty() => {
-                let n = self.doc.import_sprites(&paths);
-                self.info(tf("Импортировано спрайтов: {}", &[&n]));
-            }
+            JobResult::ImportPicked(paths) if !paths.is_empty() => self.import(&paths),
             JobResult::MaskPicked(Some(path)) => {
                 if !self.doc.add_mask(&path) {
                     self.error(tr("Не удалось открыть картинку маски"));
@@ -598,16 +630,33 @@ impl App {
             vs.guides = !vs.guides;
         }
 
+        if sc::IMPORT.pressed(ctx) && self.start.is_none() {
+            self.jobs.pick_import(self.doc.dir());
+        }
+
         // одиночные клавиши и буфер — только когда не печатаем в поле ввода
         if ctx.egui_wants_keyboard_input() {
             return;
+        }
+        // картинка из буфера (скриншот, «Копировать изображение») — новой частью
+        let pasted = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::PasteImage(img) => Some(uare_ui::import::pasted_image(img)),
+                _ => None,
+            })
+        });
+        if let Some(img) = pasted.filter(|_| self.start.is_none()) {
+            match self.doc.import_clipboard_image(&img) {
+                Ok(()) => self.info(tr("Картинка вставлена новой частью")),
+                Err(e) => self.error(tf("Не удалось вставить картинку: {}", &[&tr(e.message())])),
+            }
         }
         // Ctrl+C/X/V приходят событиями Copy/Cut/Paste, а не нажатиями клавиш
         let (copy, cut, paste) = ctx.input(|i| {
             i.events.iter().fold((false, false, false), |(c, x, v), e| match e {
                 egui::Event::Copy => (true, x, v),
                 egui::Event::Cut => (c, true, v),
-                egui::Event::Paste(_) | egui::Event::PasteImage(_) => (c, x, true),
+                egui::Event::Paste(_) => (c, x, true),
                 _ => (c, x, v),
             })
         });
@@ -703,7 +752,7 @@ impl App {
                         self.save(true, After::Nothing);
                     }
                     ui.separator();
-                    if menu::item(ui, tr("Импорт спрайтов…"), "").clicked() {
+                    if menu::action(ui, true, tr("Импорт…"), &sc::IMPORT).clicked() {
                         self.jobs.pick_import(self.doc.dir());
                     }
                     if menu::item(ui, tr("Перезагрузить изображения"), "").on_hover_text(tr("После правки PNG во внешнем редакторе")).clicked()
@@ -965,6 +1014,7 @@ impl eframe::App for App {
         while let Some(r) = self.jobs.poll() {
             self.handle_job(r);
         }
+        self.handle_drop(&ctx);
 
         // закрытие окна: про каждую вкладку с несохранённым спросим по очереди
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {

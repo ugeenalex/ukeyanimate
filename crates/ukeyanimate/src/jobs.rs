@@ -90,7 +90,7 @@ impl Jobs {
     }
 
     pub fn pick_import(&mut self, dir: Option<&Path>) {
-        let d = Self::dialog(dir).add_filter("PNG", &["png"]);
+        let d = Self::dialog(dir).add_filter(crate::i18n::tr("Картинки, PSD, SVG"), uare_ui::import::EXTENSIONS);
         self.spawn(move || JobResult::ImportPicked(d.pick_files().unwrap_or_default()));
     }
 

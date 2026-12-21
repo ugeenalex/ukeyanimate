@@ -235,7 +235,7 @@ impl Timeline {
             ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let ui = &mut child;
         let mut action = None;
-        if icons::button(ui, icons::IMAGE, tr("Импорт PNG как частей")).clicked() {
+        if icons::button(ui, icons::IMAGE, tr("Импорт… (Ctrl+I)")).clicked() {
             action = Some(TimelineAction::ImportSprites);
         }
         if icons::button(ui, icons::FOLDER, tr("Новая группа")).clicked() {
