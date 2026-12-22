@@ -1,16 +1,17 @@
 //! Окно предпросмотра: текущий кадр, отрисованный тем же CPU-рендером, что и экспорт.
 //! Здесь видно итоговый результат, включая эффекты, которые во вьюпорте показаны условно.
+//! Показ — 1:1 (пиксель холста = пиксель экрана), весь холст, под ним — фон проекта
+//! (выключен — шахматка). Больше экрана — с прокруткой.
 
-use glam::{Affine2, Vec2};
-use ukey_core::export::{render_items, state_bounds};
+use glam::Affine2;
+use ukey_core::export::render_items;
 
 use crate::document::Document;
-use crate::i18n::{tf, tr};
+use crate::i18n::tr;
 use crate::textures::{used_sprites, TextureCache};
-use crate::theme;
 
-/// По чему понимаем, что кадр надо перерисовать: номер правки, состояние, кадр, режим и размер холста.
-type FrameKey = (u64, Option<usize>, u32, bool, [u32; 4]);
+/// По чему понимаем, что кадр надо перерисовать: номер правки, состояние, кадр и холст.
+type FrameKey = (u64, Option<usize>, u32, [u32; 4]);
 
 #[derive(Default)]
 pub struct Preview {
@@ -18,7 +19,6 @@ pub struct Preview {
     tex: Option<egui::TextureHandle>,
     key: Option<FrameKey>,
     size: [u32; 2],
-    checker: bool,
 }
 
 impl Preview {
@@ -33,34 +33,34 @@ impl Preview {
 
         let mut open = self.open;
         let screen = ctx.content_rect();
+        // 1:1 — пиксель холста равен пикселю экрана
+        let ppp = ctx.pixels_per_point();
+        let s = egui::vec2(self.size[0] as f32, self.size[1] as f32) / ppp;
+        let max = (screen.size() - egui::vec2(80.0, 160.0)).max(egui::vec2(120.0, 120.0));
         egui::Window::new(tr("Предпросмотр"))
             .default_pos(egui::pos2(screen.right() - 720.0, screen.top() + 70.0))
             .open(&mut open)
-            .default_size([360.0, 420.0])
-            .resizable(true)
+            .resizable(false)
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tf("{}×{} · кадр {}", &[&(self.size[0]), &(self.size[1]), &(doc.frame + 1)])).color(theme::p().text_weak));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        uare_ui::controls::switch(ui, &mut self.checker);
-                        ui.label(tr("Фон"));
-                    });
-                });
-                let avail = ui.available_size();
                 let Some(tex) = &self.tex else {
                     ui.label(tr("Нет видимых спрайтов"));
                     return;
                 };
-                let s = egui::vec2(self.size[0] as f32, self.size[1] as f32);
-                let k = (avail.x / s.x).min(avail.y / s.y).max(0.05);
-                let (rect, _) = ui.allocate_exact_size(s * k, egui::Sense::hover());
-                if self.checker {
-                    uare_ui::export::checkerboard(ui.painter(), rect);
-                } else {
-                    ui.painter().rect_filled(rect, 0.0, theme::p().field);
-                }
-                ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                egui::ScrollArea::both().max_width(max.x).max_height(max.y).show(ui, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(s, egui::Sense::hover());
+                    match doc.project.background {
+                        Some([r, g, b, a]) => {
+                            if a < 255 {
+                                uare_ui::export::checkerboard(ui.painter(), rect);
+                            }
+                            ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
+                        }
+                        None => uare_ui::export::checkerboard(ui.painter(), rect),
+                    }
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    ui.painter().image(tex.id(), rect, uv, egui::Color32::WHITE);
+                });
             });
         self.open = open;
     }
@@ -73,7 +73,7 @@ impl Preview {
     fn refresh(&mut self, ctx: &egui::Context, doc: &Document, tex: &mut TextureCache) {
         let c = doc.project.canvas;
         // `edits` растёт и при перетаскивании, `revision` — только на шагах истории
-        let key = (doc.edits, doc.state, doc.frame, doc.project.export_canvas, [c.width, c.height, c.origin.x.to_bits(), c.origin.y.to_bits()]);
+        let key = (doc.edits, doc.state, doc.frame, [c.width, c.height, c.origin.x.to_bits(), c.origin.y.to_bits()]);
         if self.key == Some(key) {
             return;
         }
@@ -82,32 +82,16 @@ impl Preview {
 
         let rig = &doc.project.rig;
         let state = doc.current_state();
-        let (w, h, view) = if doc.project.export_canvas {
-            (c.width, c.height, Affine2::from_translation(-c.world_min()))
-        } else {
-            let frames = state.map_or(1, |s| s.length);
-            if let Some((min, max)) = state_bounds(rig, doc.state, frames, lib) {
-                let pad = Vec2::splat(2.0);
-                let size = max - min + pad * 2.0;
-                (size.x as u32, size.y as u32, Affine2::from_translation(pad - min))
-            } else {
-                self.tex = None;
-                return;
-            }
-        };
-        // огромный холст в окне не нужен: ограничиваем, чтобы не тормозить воспроизведение
-        let limit = 1024.0;
-        let k = (limit / w.max(h) as f32).min(1.0);
-        let (rw, rh) = (((w as f32) * k).max(1.0) as u32, ((h as f32) * k).max(1.0) as u32);
-        let view = Affine2::from_scale(Vec2::splat(k)) * view;
-
+        // весь холст в настоящем размере: предпросмотр 1:1, без обрезки по рисунку
+        let (rw, rh) = (c.width.max(1), c.height.max(1));
+        let view = Affine2::from_translation(-c.world_min());
         let items = rig.evaluate(state, doc.frame as f32);
         let img = render_items(&items, lib, view, rw, rh, c.world_min());
         let color = egui::ColorImage::from_rgba_unmultiplied([rw as usize, rh as usize], img.as_raw());
         match &mut self.tex {
-            Some(t) => t.set(color, egui::TextureOptions::LINEAR),
-            None => self.tex = Some(ctx.load_texture("preview", color, egui::TextureOptions::LINEAR)),
+            Some(t) => t.set(color, egui::TextureOptions::NEAREST),
+            None => self.tex = Some(ctx.load_texture("preview", color, egui::TextureOptions::NEAREST)),
         }
-        self.size = [w, h];
+        self.size = [rw, rh];
     }
 }

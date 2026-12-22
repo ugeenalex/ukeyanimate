@@ -340,7 +340,7 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Масштаб холста", "Canvas zoom"),
     ("Новый…", "New…"),
     ("Новый файл {} × {}", "New file {} × {}"),
-    ("По холсту", "Canvas bounds"),
+
     ("Easing", "Easing"),
     ("Кадры PNG", "PNG frames"),
     ("Повторить экспорт", "Export again"),

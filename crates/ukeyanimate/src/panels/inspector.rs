@@ -432,7 +432,6 @@ fn misc_rows(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
 /// Настройки проекта: холст экспорта и fps.
 fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
     let mut c = doc.project.canvas;
-    let mut export_canvas = doc.project.export_canvas;
     let mut changed = false;
 
     row(ui, tr("Холст"), |ui| {
@@ -463,12 +462,7 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
             }
         }
     });
-    let r = row(ui, tr("По холсту"), |ui| ui.add(widgets::Switch::new(&mut export_canvas, "")));
-    if r.changed() {
-        doc.checkpoint();
-        changed = true;
-    }
-    // фон холста: тумблер «фон есть» в первой колонке, как у «По холсту»; цвет — во второй,
+    // фон холста: тумблер «фон есть» в первой колонке, цвет — во второй,
     // недоступен, пока фон выключен; как в UDrawThis
     let mut background = doc.project.background;
     row(ui, tr("Фон"), |ui| {
@@ -495,7 +489,6 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
     });
     if changed {
         doc.project.canvas = c;
-        doc.project.export_canvas = export_canvas;
         doc.touch();
     }
 }
