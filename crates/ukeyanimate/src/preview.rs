@@ -47,19 +47,28 @@ impl Preview {
                     ui.label(tr("Нет видимых спрайтов"));
                     return;
                 };
-                egui::ScrollArea::both().max_width(max.x).max_height(max.y).show(ui, |ui| {
-                    let (rect, _) = ui.allocate_exact_size(s, egui::Sense::hover());
-                    match doc.project.background {
-                        Some([r, g, b, a]) => {
-                            if a < 255 {
-                                uare_ui::export::checkerboard(ui.painter(), rect);
+                // окно не уже своего заголовка: картинка поуже — по центру, без зазора справа
+                let shown_w = s.x.min(max.x);
+                let pad = ((ui.available_width() - shown_w) / 2.0).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    egui::ScrollArea::both().max_width(max.x).max_height(max.y).min_scrolled_width(s.x.min(max.x)).min_scrolled_height(s.y.min(max.y)).show(
+                        ui,
+                        |ui| {
+                            let (rect, _) = ui.allocate_exact_size(s, egui::Sense::hover());
+                            match doc.project.background {
+                                Some([r, g, b, a]) => {
+                                    if a < 255 {
+                                        uare_ui::export::checkerboard(ui.painter(), rect);
+                                    }
+                                    ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
+                                }
+                                None => uare_ui::export::checkerboard(ui.painter(), rect),
                             }
-                            ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
-                        }
-                        None => uare_ui::export::checkerboard(ui.painter(), rect),
-                    }
-                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                    ui.painter().image(tex.id(), rect, uv, egui::Color32::WHITE);
+                            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                            ui.painter().image(tex.id(), rect, uv, egui::Color32::WHITE);
+                        },
+                    );
                 });
             });
         self.open = open;
