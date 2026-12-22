@@ -121,11 +121,9 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Куда падает тень (Shift — шаг 15°)", "Where the shadow falls (Shift — 15° steps)"),
     // свойства
     ("Привязка", "Snapping"),
+    ("Ничего не выбрано", "Nothing selected"),
+    ("Базовая поза и спрайты для всех состояний", "Base pose and sprites for all states"),
     ("Выделено частей: {}", "Parts selected: {}"),
-    (
-        "Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте.",
-        "No shared properties yet. Move, rotate and scale the selection in the viewport.",
-    ),
     ("Часть: {}", "Part: {}"),
     ("Имя", "Name"),
     ("имя части", "part name"),
@@ -137,10 +135,6 @@ pub const PAIRS: &[(&str, &str)] = &[
     (" кадр.", " fr."),
     ("Правки позы ставят ключ на текущий кадр (автоключ)", "Pose edits set a key on the current frame (auto-key)"),
     ("Эталон", "Base"),
-    (
-        "Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства.",
-        "Base pose and sprites for all states. Select a part to see its properties.",
-    ),
     ("Настройки проекта", "Project settings"),
     ("Спрайт", "Sprite"),
     ("группа", "group"),
@@ -224,7 +218,6 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Сбросить до эталона", "Reset to base"),
     ("Удалить все ключи и переопределения — состояние станет равно эталону", "Remove all keys and overrides — the state will match the base"),
     ("Удалить", "Delete"),
-    ("Базовая поза и спрайты для всех состояний", "Base pose and sprites for all states"),
     // таймлайн
     ("Слои", "Layers"),
     ("в корень", "to top level"),

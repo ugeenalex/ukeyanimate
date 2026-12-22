@@ -28,6 +28,16 @@ impl Default for InspectorState {
     }
 }
 
+/// Текст заглушки, когда показывать нечего: выбран эталон без частей или несколько частей
+/// сразу (общих свойств у них нет).
+pub fn placeholder(doc: &Document) -> Option<String> {
+    match doc.selection.len() {
+        0 if doc.state.is_none() => Some(tr("Ничего не выбрано").to_owned()),
+        n if n > 1 => Some(tf("Выделено частей: {}", &[&n])),
+        _ => None,
+    }
+}
+
 pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mut InspectorState) -> Option<InspectorAction> {
     let mut action = None;
     let ctx = ui.ctx().clone();
@@ -36,17 +46,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
     // показываем свойства одного объекта: части, если выбрана одна; иначе — состояния
     let n = doc.selection.len();
     let part = doc.selected.filter(|id| n == 1 && doc.project.rig.parts.contains_key(*id));
-    if n > 1 {
-        widgets::card(
-            ui,
-            "sec-multi",
-            &tf("Выделено частей: {}", &[&n]),
-            |ui| {
-                widgets::help(ui, tr("Общих свойств пока нет. Двигайте, вращайте и масштабируйте выделение во вьюпорте."));
-            },
-            |_| {},
-        );
-    } else if let Some(id) = part {
+    if let Some(id) = part {
         // «Трансформация» — только положение, размер, масштаб, поворот и центр вращения (как в
         // UDrawThis); имя, спрайт, видимость, порядок и easing — в карточке части
         widgets::card(ui, "sec-transform", tr("Трансформация"), |_| {}, |ui| transform_rows(ui, doc, tex, &ctx, id, st));
@@ -117,16 +117,6 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
                     doc.project.rig.states[si].length = len;
                 }
             },
-        );
-    } else {
-        widgets::card(
-            ui,
-            "sec-base",
-            tr("Эталон"),
-            |ui| {
-                widgets::help(ui, tr("Базовая поза и спрайты для всех состояний. Выберите часть, чтобы увидеть её свойства."));
-            },
-            |_| {},
         );
     }
     action

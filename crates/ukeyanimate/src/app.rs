@@ -1092,6 +1092,10 @@ impl eframe::App for App {
             uare_ui::icons::SIDEBAR_RIGHT,
             RIGHT_MIN..=600.0,
             |ui, _| {
+                if let Some(text) = inspector::placeholder(&self.doc) {
+                    uare_ui::widgets::placeholder(ui, ui.available_rect_before_wrap(), &text);
+                    return;
+                }
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     // содержимое не должно расширять панель
                     ui.set_width(ui.available_width());
