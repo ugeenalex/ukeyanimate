@@ -468,17 +468,22 @@ fn project_rows(ui: &mut egui::Ui, doc: &mut Document) {
         doc.checkpoint();
         changed = true;
     }
-    // фон холста: образец цвета в первой колонке, «прозрачный» — во второй, как в UDrawThis
+    // фон холста: тумблер «фон есть» в первой колонке, как у «По холсту»; цвет — во второй,
+    // недоступен, пока фон выключен; как в UDrawThis
     let mut background = doc.project.background;
     row(ui, tr("Фон"), |ui| {
         let mut rgba = background.unwrap_or([255, 255, 255, 255]);
-        let mut transparent = background.is_none();
-        if uare_ui::controls::color_swatch(ui, &mut rgba, !transparent).changed() {
-            background = Some(rgba);
+        let mut on = background.is_some();
+        // колонка полей: тумблер в начале первой, образец — с начала второй
+        let start = ui.cursor().left();
+        let switched = ui.add(widgets::Switch::new(&mut on, "")).changed();
+        let second = start + widgets::field_w(ui) + ui.spacing().item_spacing.x;
+        ui.add_space((second - ui.cursor().left()).max(0.0));
+        if switched {
+            background = on.then_some([255, 255, 255, 255]);
         }
-        ui.add_space(uare_ui::number::SLOT + 4.0);
-        if ui.add(widgets::Switch::new(&mut transparent, tr("прозрачный"))).changed() {
-            background = (!transparent).then_some([255, 255, 255, 255]);
+        if uare_ui::controls::color_swatch(ui, &mut rgba, on).changed() && on {
+            background = Some(rgba);
         }
     });
     if background != doc.project.background {

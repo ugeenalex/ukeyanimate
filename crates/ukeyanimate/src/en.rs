@@ -173,7 +173,6 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Не удалось прочитать файл", "Could not read the file"),
     ("Файл повреждён или этот вариант формата не поддерживается", "The file is damaged or this variant of the format is not supported"),
     ("Поддерживаются PSD 8 бит в RGB", "Only 8-bit RGB PSD files are supported"),
-    ("прозрачный", "transparent"),
     ("Фон", "Background"),
     ("Привязка (Ctrl+Shift+;)", "Snapping (Ctrl+Shift+;)"),
     ("Холст — края, центр и точка 0,0; объекты — углы, центры и точки вращения других частей; пиксели — позиция и точка вращения встают на целые пиксели. Alt при перетаскивании — временно без привязки.", "Canvas: edges, center and the 0,0 point; objects: corners, centers and pivots of other parts; pixels: position and pivot land on whole pixels. Hold Alt while dragging to skip snapping."),
