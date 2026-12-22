@@ -1,7 +1,7 @@
 //! Окно предпросмотра: текущий кадр, отрисованный тем же CPU-рендером, что и экспорт.
 //! Здесь видно итоговый результат, включая эффекты, которые во вьюпорте показаны условно.
 //! Показ — 1:1 (пиксель холста = пиксель экрана), весь холст, под ним — фон проекта
-//! (выключен — шахматка). Больше экрана — с прокруткой.
+//! (выключен — шахматка, та же, что у холста). Больше экрана — с прокруткой.
 
 use glam::Affine2;
 use ukey_core::export::render_items;
@@ -52,23 +52,22 @@ impl Preview {
                 let pad = ((ui.available_width() - shown_w) / 2.0).max(0.0);
                 ui.horizontal(|ui| {
                     ui.add_space(pad);
-                    egui::ScrollArea::both().max_width(max.x).max_height(max.y).min_scrolled_width(s.x.min(max.x)).min_scrolled_height(s.y.min(max.y)).show(
-                        ui,
-                        |ui| {
+                    let shown = egui::ScrollArea::both()
+                        .max_width(max.x)
+                        .max_height(max.y)
+                        .min_scrolled_width(s.x.min(max.x))
+                        .min_scrolled_height(s.y.min(max.y))
+                        .show(ui, |ui| {
                             let (rect, _) = ui.allocate_exact_size(s, egui::Sense::hover());
-                            match doc.project.background {
-                                Some([r, g, b, a]) => {
-                                    if a < 255 {
-                                        uare_ui::export::checkerboard(ui.painter(), rect);
-                                    }
-                                    ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
-                                }
-                                None => uare_ui::export::checkerboard(ui.painter(), rect),
-                            }
+                            crate::panels::viewport::paint_canvas_fill(ui.painter(), doc, rect);
                             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                             ui.painter().image(tex.id(), rect, uv, egui::Color32::WHITE);
-                        },
-                    );
+                            rect
+                        });
+                    // рамка холста: подложка почти сливается с фоном окна
+                    let p = crate::theme::p();
+                    let frame = if doc.project.export_canvas { p.canvas_stroke } else { p.canvas_stroke_off };
+                    ui.painter().rect_stroke(shown.inner.intersect(shown.inner_rect), 0.0, egui::Stroke::new(1.0, frame), egui::StrokeKind::Outside);
                 });
             });
         self.open = open;

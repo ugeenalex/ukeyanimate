@@ -929,17 +929,7 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
     let max = to_pos(view.transform_point2(c.world_min() + c.size()));
     let r = Rect::from_min_max(min, max);
     let active = doc.project.export_canvas;
-    match doc.project.background {
-        // фон проекта — как он ляжет в экспорт
-        Some([cr, cg, cb, ca]) => {
-            paint_checker(painter, r);
-            painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(cr, cg, cb, ca));
-        }
-        None => {
-            painter.rect_filled(r, 0.0, if active { crate::theme::p().canvas } else { crate::theme::p().canvas_off });
-            paint_checker(painter, r);
-        }
-    }
+    paint_canvas_fill(painter, doc, r);
     painter.rect_stroke(
         r,
         0.0,
@@ -957,6 +947,20 @@ fn draw_canvas(painter: &egui::Painter, doc: &Document, view: Affine2) {
     let s = Stroke::new(1.0, crate::theme::p().canvas_stroke);
     painter.line_segment([o - egui::vec2(8.0, 0.0), o + egui::vec2(8.0, 0.0)], s);
     painter.line_segment([o - egui::vec2(0.0, 8.0), o + egui::vec2(0.0, 8.0)], s);
+}
+
+/// Подложка холста в прямоугольнике `r`: фон проекта, а без него — цвет холста с шахматкой.
+/// Одна для вьюпорта и окна предпросмотра, чтобы прозрачность выглядела одинаково.
+pub fn paint_canvas_fill(painter: &egui::Painter, doc: &Document, r: Rect) {
+    let p = crate::theme::p();
+    if !matches!(doc.project.background, Some([_, _, _, 255])) {
+        painter.rect_filled(r, 0.0, if doc.project.export_canvas { p.canvas } else { p.canvas_off });
+        paint_checker(painter, r);
+    }
+    // фон проекта — как он ляжет в экспорт
+    if let Some([cr, cg, cb, ca]) = doc.project.background {
+        painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(cr, cg, cb, ca));
+    }
 }
 
 /// Шахматка прозрачного холста: клетка 8 px экрана поверх цвета холста, едва заметная.
