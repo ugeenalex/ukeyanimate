@@ -291,7 +291,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Отдалить", "Zoom out"),
     ("Вписать холст", "Fit canvas"),
     ("Вписать холст (Ctrl+0)", "Fit canvas (Ctrl+0)"),
-    ("Масштаб холста", "Canvas zoom"),
+    ("Восстановлено документов: {}. Сохраните их", "Documents restored: {}. Save them"),
+    ("Не удалось восстановить {}: {}", "Could not restore {}: {}"),
     ("Новый…", "New…"),
     ("Новый файл {} × {}", "New file {} × {}"),
 

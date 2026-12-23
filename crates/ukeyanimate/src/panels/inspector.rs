@@ -16,15 +16,13 @@ pub enum InspectorAction {
 
 /// UI-состояние инспектора, живущее между кадрами.
 pub struct InspectorState {
-    /// Замок у «Масштаба»: пропорционально и полями, и ручками рамки.
-    pub scale_lock: bool,
     /// Относительно чего выравнивать.
     pub align_to: AlignTo,
 }
 
 impl Default for InspectorState {
     fn default() -> Self {
-        Self { scale_lock: false, align_to: AlignTo::Canvas }
+        Self { align_to: AlignTo::Canvas }
     }
 }
 
@@ -38,7 +36,8 @@ pub fn placeholder(doc: &Document) -> Option<String> {
     }
 }
 
-pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mut InspectorState) -> Option<InspectorAction> {
+/// `scale_lock` — замок у «Масштаба»: пропорционально и полями, и ручками рамки.
+pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, scale_lock: &mut bool) -> Option<InspectorAction> {
     let mut action = None;
     let ctx = ui.ctx().clone();
     widgets::fit_fields(ui);
@@ -49,7 +48,7 @@ pub fn ui(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, st: &mu
     if let Some(id) = part {
         // «Трансформация» — только положение, размер, масштаб, поворот и центр вращения (как в
         // UDrawThis); имя, спрайт, видимость, порядок и easing — в карточке части
-        widgets::card(ui, "sec-transform", tr("Трансформация"), |_| {}, |ui| transform_rows(ui, doc, tex, &ctx, id, st));
+        widgets::card(ui, "sec-transform", tr("Трансформация"), |_| {}, |ui| transform_rows(ui, doc, tex, &ctx, id, scale_lock));
         // пояснения — только в «?», не строками в карточке
         let mut part_help = String::new();
         if doc.state.is_none() && doc.project.rig.parts[id].sprite.is_some() {
@@ -196,7 +195,7 @@ fn sprite_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ct
     }
 }
 
-fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartId, st: &mut InspectorState) {
+fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache, ctx: &egui::Context, id: PartId, scale_lock: &mut bool) {
     let before = doc.local_of(id);
     let mut t = before;
     let size = doc.project.rig.sprite_of(id, doc.current_state()).and_then(|k| tex.size(ctx, doc.dir(), k));
@@ -222,7 +221,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             if rw.changed() {
                 let k = w.max(0.1) / sz.x / t.scale.x.abs().max(1e-4);
                 t.scale.x *= k;
-                if st.scale_lock {
+                if *scale_lock {
                     t.scale.y *= k;
                 }
                 changed = true;
@@ -230,7 +229,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             if rh.changed() {
                 let k = h.max(0.1) / sz.y / t.scale.y.abs().max(1e-4);
                 t.scale.y *= k;
-                if st.scale_lock {
+                if *scale_lock {
                     t.scale.x *= k;
                 }
                 changed = true;
@@ -240,7 +239,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
 
     let mut toggled = false;
     // замок — в конце колонки подписи
-    let lock = st.scale_lock;
+    let lock = *scale_lock;
     widgets::row_tool(
         ui,
         tr("Масштаб"),
@@ -258,7 +257,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             if rx.changed() {
                 let k = sx / 100.0 / if t.scale.x.abs() < 1e-4 { 1e-4 } else { t.scale.x };
                 t.scale.x = sx / 100.0;
-                if st.scale_lock {
+                if *scale_lock {
                     t.scale.y *= k;
                 }
                 changed = true;
@@ -266,7 +265,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
             if ry.changed() {
                 let k = sy / 100.0 / if t.scale.y.abs() < 1e-4 { 1e-4 } else { t.scale.y };
                 t.scale.y = sy / 100.0;
-                if st.scale_lock {
+                if *scale_lock {
                     t.scale.x *= k;
                 }
                 changed = true;
@@ -274,7 +273,7 @@ fn transform_rows(ui: &mut egui::Ui, doc: &mut Document, tex: &mut TextureCache,
         },
     );
     if toggled {
-        st.scale_lock = !st.scale_lock;
+        *scale_lock = !lock;
     }
 
     // поворот: поле, ±90° и отражения — как в UDrawThis

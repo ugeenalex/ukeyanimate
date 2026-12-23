@@ -254,9 +254,9 @@ impl Viewport {
         self.pan *= self.zoom / old;
     }
 
-    /// Масштаб 100 % (центр вьюпорта остаётся на месте).
-    pub fn zoom_100(&mut self) {
-        self.zoom_by(1.0 / self.zoom);
+    /// Масштаб `zoom` (1 — 100 %; центр вьюпорта остаётся на месте).
+    pub fn zoom_to(&mut self, zoom: f32) {
+        self.zoom_by(zoom / self.zoom);
     }
 
     fn view(&self, rect: Rect) -> Affine2 {

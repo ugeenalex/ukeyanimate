@@ -30,6 +30,8 @@ pub struct Settings {
     pub new_size: [u32; 2],
     /// Плавающие панели: развёрнута ли и размер.
     pub panels: Panels,
+    /// Замок «Пропорционально» у масштаба.
+    pub scale_lock: bool,
 }
 
 /// «Сцена» слева, «Свойства» справа, таймлайн снизу.
@@ -60,13 +62,18 @@ impl Default for Settings {
             tablet_x11: true,
             new_size: [256, 256],
             panels: Panels::default(),
+            scale_lock: false,
         }
     }
 }
 
+/// Папка настроек программы.
+pub fn dir() -> Option<PathBuf> {
+    uare_ui::config::dir("ukeyanimate")
+}
+
 fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("ukeyanimate").join("settings.json"))
+    dir().map(|d| d.join("settings.json"))
 }
 
 impl Settings {

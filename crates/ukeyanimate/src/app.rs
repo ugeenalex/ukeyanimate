@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use egui::Key;
 
@@ -16,8 +16,10 @@ use crate::textures::{used_sprites, TextureCache};
 use crate::widgets::menu::{self, Mark, MENU_W};
 use uare_ui::about::{About, AppInfo};
 use uare_ui::config::UI_SCALES;
+use uare_ui::recovery::{Answer, DocStatus, Found, Meta, Recovery};
 use uare_ui::shortcuts::{self as sc, Shortcut};
 use uare_ui::start::{Group, Preset, StartAction, StartScreen, StartView};
+use uare_ui::status::{self, Status};
 
 /// Что показывает «О программе»; `version.json` публикует CI рядом с Flatpak-репозиторием.
 const ABOUT: AppInfo = AppInfo { name: "UKeyAnimate", version: env!("CARGO_PKG_VERSION"), version_url: "https://ugeenalex.github.io/ukeyanimate/version.json" };
@@ -81,10 +83,12 @@ pub struct App {
     last_export_all: Option<bool>,
     /// Открытое окно экспорта.
     export_dialog: Option<ExportDialog>,
-    status: Option<(String, bool)>,
+    status: Status,
     /// Отложенное действие, ждущее ответа «сохранить изменения?».
     pending: Option<After>,
     allow_close: bool,
+    /// Копии несохранённых вкладок на случай сбоя.
+    recovery: Recovery,
     seen_revision: u64,
     last_title: String,
     about: About,
@@ -123,9 +127,10 @@ impl App {
             trim_padding: 2,
             last_export_all: None,
             export_dialog: None,
-            status: None,
+            status: Status::default(),
             pending: None,
             allow_close: false,
+            recovery: Recovery::start(crate::settings::dir().map(|d| d.join("recovery")), ukey_core::project::EXTENSION),
             seen_revision: 0,
             last_title: String::new(),
             about: About::new(&cc.egui_ctx, ABOUT),
@@ -195,7 +200,7 @@ impl App {
         uare_ui::import::drop_overlay(ctx, tr("Отпустите, чтобы импортировать"));
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         // открыт вопрос о несохранённом: он про текущую вкладку, менять её нельзя
-        if dropped.is_empty() || self.pending.is_some() {
+        if dropped.is_empty() || self.pending.is_some() || self.recovery.asking() {
             return;
         }
         let (projects, rest): (Vec<PathBuf>, Vec<PathBuf>) =
@@ -226,11 +231,11 @@ impl App {
     }
 
     fn info(&mut self, msg: impl Into<String>) {
-        self.status = Some((msg.into(), false));
+        self.status = Status::info(msg);
     }
 
     fn error(&mut self, msg: impl Into<String>) {
-        self.status = Some((msg.into(), true));
+        self.status = Status::error(msg);
     }
 
     // ---------- вкладки ----------
@@ -246,16 +251,13 @@ impl App {
         });
         // настройки вида общие — остаются в App
         self.viewport.settings = tab.viewport.settings.clone();
-        self.inspector.scale_lock = tab.inspector.scale_lock;
         tab
     }
 
     /// Делает вкладку активной. Настройки вида (линейки, привязка) общие для всех вкладок.
     fn put_active(&mut self, tab: Box<Tab>) {
         let settings = self.viewport.settings.clone();
-        let Tab { doc, textures, viewport, timeline, mut inspector } = *tab;
-        // замок пропорций — привычка пользователя, а не свойство файла
-        inspector.scale_lock = self.inspector.scale_lock;
+        let Tab { doc, textures, viewport, timeline, inspector } = *tab;
         (self.doc, self.textures, self.viewport, self.timeline, self.inspector) = (doc, textures, viewport, timeline, inspector);
         self.viewport.settings = settings;
         self.preview.invalidate();
@@ -554,7 +556,7 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // Пока открыт вопрос о несохранённом, вкладки не трогаем: ответ относится к текущей.
         // Окну экспорта клавиши тоже не мешают: Delete под ним удалил бы часть.
-        if self.pending.is_some() || self.export_dialog.is_some() {
+        if self.pending.is_some() || self.export_dialog.is_some() || self.recovery.asking() {
             return;
         }
         // общая таблица сочетаний UKeyAnimate и UDrawThis; модификаторы сравниваются точно
@@ -614,7 +616,7 @@ impl App {
             self.viewport.zoom_by(1.0 / ZOOM_STEP);
         }
         if on(&sc::ZOOM_100) {
-            self.viewport.zoom_100();
+            self.viewport.zoom_to(1.0);
         }
         if on(&sc::ZOOM_FIT) {
             self.viewport.fit = true;
@@ -810,7 +812,7 @@ impl App {
                         self.viewport.zoom_by(1.0 / ZOOM_STEP);
                     }
                     if menu::row(ui, true, Mark::Space, "100 %", &sc::ZOOM_100.label()).clicked() {
-                        self.viewport.zoom_100();
+                        self.viewport.zoom_to(1.0);
                     }
                     if menu::row(ui, true, Mark::Space, tr("Вписать холст"), &sc::ZOOM_FIT.label()).clicked() {
                         self.viewport.fit = true;
@@ -883,27 +885,18 @@ impl App {
         });
     }
 
-    /// Строка состояния внизу окна, как в UDrawThis: слева сообщение, справа координаты курсора и масштаб.
-    fn status_bar(&self, ui: &mut egui::Ui) {
-        let weak = theme::p().text_weak;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // масштаб и координаты — только когда виден холст
-            if self.start.is_none() {
-                ui.label(egui::RichText::new(format!("{:.0} %", self.viewport.zoom() * 100.0)).color(weak)).on_hover_text(tr("Масштаб холста"));
-                if let Some(p) = self.viewport.cursor {
-                    ui.label(egui::RichText::new(format!("X {:.0}  Y {:.0}", p.x, p.y)).color(weak).monospace());
-                }
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if self.jobs.busy {
-                    ui.spinner();
-                }
-                if let Some((msg, err)) = &self.status {
-                    let color = if *err { ui.visuals().error_fg_color } else { weak };
-                    ui.add(egui::Label::new(egui::RichText::new(msg).color(color)).truncate());
-                }
-            });
-        });
+    /// Строка состояния: слева сообщение, справа координаты курсора и масштаб списком.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        // координаты и масштаб — только когда виден холст
+        let canvas = self
+            .start
+            .is_none()
+            .then(|| status::CanvasInfo { cursor: self.viewport.cursor.map(|p| [f64::from(p.x), f64::from(p.y)]), zoom: f64::from(self.viewport.zoom()) });
+        match status::bar(ui, &mut self.status, str::to_owned, self.jobs.busy, canvas) {
+            Some(status::Zoom::Fit) => self.viewport.fit = true,
+            Some(status::Zoom::To(zoom)) => self.viewport.zoom_to(zoom as f32),
+            None => {}
+        }
     }
 
     /// Подменю «Недавние файлы»: имя слева, папка справа.
@@ -967,8 +960,10 @@ impl App {
     /// Окна поверх всего, сохранение масштаба и заголовок окна — общие для стартового экрана и работы.
     fn finish_frame(&mut self, ctx: &egui::Context) {
         self.confirm_dialog(ctx);
+        self.recovery_window(ctx);
+        self.autosave(ctx);
         self.export_window(ctx);
-        self.about.window(ctx, egui::include_image!("../assets/app-icon-256.png"));
+        self.about.window(ctx, egui::include_image!("../assets/app-icon-256.png"), None);
         if let Some(v) = self.about.take_announcement() {
             self.info(tf("Доступна версия {}", &[&v]));
         }
@@ -999,7 +994,80 @@ impl App {
     }
 }
 
+impl App {
+    // ---------- автосохранение ----------
+
+    fn tab_doc(&self, i: usize) -> &Document {
+        self.tabs[i].parked.as_ref().map_or(&self.doc, |t| &t.doc)
+    }
+
+    /// Каждый кадр: копии изменившихся вкладок пишутся в фоне, интерфейс не ждёт диска.
+    fn autosave(&mut self, ctx: &egui::Context) {
+        let docs: Vec<DocStatus> = (0..self.tabs.len())
+            .map(|i| {
+                let d = self.tab_doc(i);
+                DocStatus { id: self.tabs[i].id, revision: d.edits, dirty: d.dirty }
+            })
+            .collect();
+        for id in self.recovery.due(ctx, &docs) {
+            let Some(i) = self.tab_index(id) else { continue };
+            let d = self.tab_doc(i);
+            let (mut project, dir, edits) = (d.project.clone(), d.dir().map(Path::to_path_buf), d.edits);
+            let meta = Meta { name: d.name(), path: d.path.clone() };
+            // копия лежит в другой папке — пути картинок в ней становятся абсолютными
+            self.recovery.store(id, edits, meta, move |file| project.save(file, dir.as_deref()).map_err(|e| format!("{e:#}")));
+        }
+    }
+
+    /// Вопрос о копиях, оставшихся после сбоя.
+    fn recovery_window(&mut self, ctx: &egui::Context) {
+        let Some(answer) = self.recovery.window(ctx) else { return };
+        let found = self.recovery.take_found();
+        let mut failed = Vec::new();
+        if answer == Answer::Restore {
+            let mut error = None;
+            // свежая копия открывается последней и остаётся перед глазами
+            for copy in found.iter().rev() {
+                if let Err(e) = self.restore(copy) {
+                    error = Some(tf("Не удалось восстановить {}: {}", &[&copy.meta.name, &format!("{e:#}")]));
+                    failed.push(copy.file.clone());
+                }
+            }
+            match error {
+                Some(e) => self.error(e),
+                None => self.info(tf("Восстановлено документов: {}. Сохраните их", &[&found.len()])),
+            }
+        }
+        self.recovery.clear_found(&failed);
+    }
+
+    fn restore(&mut self, copy: &Found) -> anyhow::Result<()> {
+        let mut doc = Document::open(&copy.file)?;
+        doc.path = copy.meta.path.clone();
+        doc.dirty = true;
+        let edits = doc.edits;
+        let opened = doc.path.as_ref().and_then(|p| (0..self.tabs.len()).find(|&i| self.tab_doc(i).path.as_ref() == Some(p)));
+        if let Some(i) = opened {
+            // программу запустили этим же файлом: копия новее того, что на диске
+            self.switch_to(i);
+            self.put_active(Box::new(Tab { doc, ..Tab::default() }));
+        } else {
+            self.add_tab(doc);
+        }
+        self.start = None;
+        self.recovery.adopt(copy, self.tabs[self.active].id, edits);
+        Ok(())
+    }
+}
+
 impl eframe::App for App {
+    /// Обычный выход: копии не нужны. Если несохранённое ещё есть, они остаются.
+    fn on_exit(&mut self) {
+        if !(0..self.tabs.len()).any(|i| self.tab_doc(i).dirty) {
+            self.recovery.finish();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
@@ -1075,7 +1143,7 @@ impl eframe::App for App {
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.viewport.pen = self.tablet.pen_active();
-            self.viewport.scale_lock = self.inspector.scale_lock;
+            self.viewport.scale_lock = self.settings.scale_lock;
             self.viewport.ui(ui, &mut self.doc, &mut self.textures, &self.onion);
         });
 
@@ -1084,6 +1152,7 @@ impl eframe::App for App {
         });
 
         let mut i_action = None;
+        let mut scale_lock = self.settings.scale_lock;
         float::panel(
             &ctx,
             "ukey-props",
@@ -1103,10 +1172,15 @@ impl eframe::App for App {
                     // содержимое не должно расширять панель
                     ui.set_width(ui.available_width());
                     ui.set_max_width(ui.available_width());
-                    i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut self.inspector);
+                    i_action = inspector::ui(ui, &mut self.doc, &mut self.textures, &mut scale_lock);
                 });
             },
         );
+
+        if scale_lock != self.settings.scale_lock {
+            self.settings.scale_lock = scale_lock;
+            self.settings.save();
+        }
 
         // полоса разделов слева от «Свойств»: изгиб, выравнивание, привязка, настройки проекта
         let bend = inspector::bend_target(&self.doc);
