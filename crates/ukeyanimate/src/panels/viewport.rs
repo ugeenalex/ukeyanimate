@@ -91,6 +91,8 @@ pub struct Viewport {
     /// Мировые координаты курсора над вьюпортом (для строки состояния).
     pub cursor: Option<Vec2>,
     pub settings: ViewSettings,
+    /// Замок у «Масштаба» в «Свойствах»: ручки рамки сохраняют пропорции.
+    pub scale_lock: bool,
     /// CPU-текстуры эффектов (тени, размытие) по части; пересчитываются, только когда меняется вход.
     fx_cache: HashMap<FxKey, FxTex>,
 }
@@ -109,6 +111,7 @@ impl Default for Viewport {
             free: None,
             cursor: None,
             settings: ViewSettings::default(),
+            scale_lock: false,
             fx_cache: HashMap::new(),
         }
     }
@@ -481,7 +484,7 @@ impl Viewport {
         let hint = if doc.bend_editing().is_some() {
             tr("точки изгиба: клик — добавить (от основания к кончику) · тянуть — двигать · ПКМ — удалить · Esc — готово")
         } else {
-            tr("рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки")
+            tr("рамка — двигать · ручки — масштаб (Shift — пропорц., с замком — свободно) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки")
         };
         if doc.bend_editing().is_some() {
             // режим расстановки точек — подсказка видна всегда, внизу свободной части
@@ -750,7 +753,7 @@ impl Viewport {
                     let vs = &self.settings;
                     let snap = (vs.snap && !mods.alt)
                         .then(|| SnapTargets::new(&doc.project.guides, c.world_min(), c.size(), self.zoom, vs.guides, vs.snap_to, &g.other_points));
-                    apply_gesture(doc, g, ptr_world(p), mods.shift, mods.ctrl, snap.as_ref());
+                    apply_gesture(doc, g, ptr_world(p), mods.shift != self.scale_lock, mods.ctrl, snap.as_ref());
                 }
             }
             if resp.drag_stopped() {
@@ -813,7 +816,22 @@ fn part_frame(doc: &Document, tex: &mut TextureCache, ctx: &egui::Context, view:
     Some(Frame { part: id, m: view * world, size, pivot: rig.parts[id].pivot })
 }
 
-fn apply_gesture(doc: &mut Document, g: &Gesture, w: Vec2, shift: bool, ctrl: bool, snap: Option<&SnapTargets>) {
+/// Множители масштаба ручки: `u0` → `u1` — курсор относительно центра вращения.
+/// `uniform` — обе оси одинаково: у угловой ручки по ходу вдоль её направления.
+fn scale_factors(u0: Vec2, u1: Vec2, (x, y): (bool, bool), uniform: bool) -> Vec2 {
+    let ratio = |a: f32, b: f32| if a.abs() < 1e-3 { 1.0 } else { b / a };
+    let k = Vec2::new(if x { ratio(u0.x, u1.x) } else { 1.0 }, if y { ratio(u0.y, u1.y) } else { 1.0 });
+    match (uniform, x, y) {
+        (false, ..) => k,
+        (true, true, true) if u0.length_squared() < 1e-6 => Vec2::ONE,
+        (true, true, true) => Vec2::splat(u0.dot(u1) / u0.length_squared()),
+        (true, true, false) => Vec2::splat(k.x),
+        (true, ..) => Vec2::splat(k.y),
+    }
+}
+
+/// `uniform` — масштаб ручками пропорционально: замок у «Масштаба», Shift — наоборот.
+fn apply_gesture(doc: &mut Document, g: &Gesture, w: Vec2, uniform: bool, ctrl: bool, snap: Option<&SnapTargets>) {
     let p = &g.primary;
     match g.grab {
         Grab::Move => {
@@ -847,17 +865,7 @@ fn apply_gesture(doc: &mut Document, g: &Gesture, w: Vec2, shift: bool, ctrl: bo
             // курсор в пространстве основной части до масштаба: R⁻¹·(P⁻¹·w − pos); масштаб вокруг pivot
             let unrot = Affine2::from_angle(-p.start.rot);
             let to_local = |q: Vec2| unrot.transform_vector2(p.parent_inv.transform_point2(q) - p.start.pos);
-            let (u0, u1) = (to_local(g.ptr_start), to_local(w));
-            let ratio = |a: f32, b: f32| if a.abs() < 1e-3 { 1.0 } else { b / a };
-            let mut k = Vec2::new(if x { ratio(u0.x, u1.x) } else { 1.0 }, if y { ratio(u0.y, u1.y) } else { 1.0 });
-            if shift {
-                let m = match (x, y) {
-                    (true, true) => (k.x + k.y) * 0.5,
-                    (true, false) => k.x,
-                    _ => k.y,
-                };
-                k = Vec2::splat(m);
-            }
+            let k = scale_factors(to_local(g.ptr_start), to_local(w), (x, y), uniform);
             for t in &g.targets {
                 let mut s = t.start;
                 s.scale = t.start.scale * k;
@@ -1068,5 +1076,25 @@ fn draw_items(
     // контуры поверх всего поддерева, если оно последнее в списке
     for d in fx_draws.layers.iter().filter(|d| d.index == items.len()) {
         tex_quad(d);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uniform_scale_keeps_proportions() {
+        let (u0, corner) = (Vec2::new(40.0, 20.0), (true, true));
+        assert_eq!(scale_factors(u0, Vec2::new(80.0, 20.0), corner, false), Vec2::new(2.0, 1.0));
+        assert_eq!(scale_factors(u0, u0 * 1.5, corner, true), Vec2::splat(1.5));
+        // Через центр — зеркально, а не в ноль.
+        assert_eq!(scale_factors(u0, -u0, corner, true), Vec2::splat(-1.0));
+        let k = scale_factors(u0, Vec2::new(80.0, 20.0), corner, true);
+        assert!(k.x == k.y && k.x > 1.0 && k.x < 2.0);
+        // Боковая ручка ведёт обе оси.
+        assert_eq!(scale_factors(u0, Vec2::new(80.0, -7.0), (true, false), true), Vec2::splat(2.0));
+        assert_eq!(scale_factors(u0, Vec2::new(-7.0, 10.0), (false, true), true), Vec2::splat(0.5));
+        assert_eq!(scale_factors(Vec2::ZERO, u0, corner, true), Vec2::ONE);
     }
 }

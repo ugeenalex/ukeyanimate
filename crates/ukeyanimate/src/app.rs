@@ -244,13 +244,16 @@ impl App {
         });
         // настройки вида общие — остаются в App
         self.viewport.settings = tab.viewport.settings.clone();
+        self.inspector.scale_lock = tab.inspector.scale_lock;
         tab
     }
 
     /// Делает вкладку активной. Настройки вида (линейки, привязка) общие для всех вкладок.
     fn put_active(&mut self, tab: Box<Tab>) {
         let settings = self.viewport.settings.clone();
-        let Tab { doc, textures, viewport, timeline, inspector } = *tab;
+        let Tab { doc, textures, viewport, timeline, mut inspector } = *tab;
+        // замок пропорций — привычка пользователя, а не свойство файла
+        inspector.scale_lock = self.inspector.scale_lock;
         (self.doc, self.textures, self.viewport, self.timeline, self.inspector) = (doc, textures, viewport, timeline, inspector);
         self.viewport.settings = settings;
         self.preview.invalidate();
@@ -1073,6 +1076,7 @@ impl eframe::App for App {
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.viewport.pen = self.tablet.pen_active();
+            self.viewport.scale_lock = self.inspector.scale_lock;
             self.viewport.ui(ui, &mut self.doc, &mut self.textures, &self.onion);
         });
 

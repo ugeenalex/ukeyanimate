@@ -16,7 +16,7 @@ pub enum InspectorAction {
 
 /// UI-состояние инспектора, живущее между кадрами.
 pub struct InspectorState {
-    /// Пропорциональный масштаб (замок у полей Scale).
+    /// Замок у «Масштаба»: пропорционально и полями, и ручками рамки.
     pub scale_lock: bool,
     /// Относительно чего выравнивать.
     pub align_to: AlignTo,
@@ -24,7 +24,7 @@ pub struct InspectorState {
 
 impl Default for InspectorState {
     fn default() -> Self {
-        Self { scale_lock: true, align_to: AlignTo::Canvas }
+        Self { scale_lock: false, align_to: AlignTo::Canvas }
     }
 }
 

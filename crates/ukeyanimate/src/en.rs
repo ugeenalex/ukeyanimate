@@ -251,8 +251,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Ключ: кадр {}", "Key: frame {}"),
     // вьюпорт, предпросмотр
     (
-        "рамка — двигать · ручки — масштаб (Shift — пропорц.) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки",
-        "box — move · handles — scale (Shift — proportional) · outside corners — rotate · dot — pivot · drag from ruler — guide · Alt — no snapping",
+        "рамка — двигать · ручки — масштаб (Shift — пропорц., с замком — свободно) · за углами — вращение · точка — центр вращения · из линейки — направляющая · Alt — без привязки",
+        "box — move · handles — scale (Shift — proportional, or free with the lock on) · outside corners — rotate · dot — pivot · drag from ruler — guide · Alt — no snapping",
     ),
     ("холст {}×{}{}", "canvas {}×{}{}"),
     (" (экспорт по содержимому)", " (export trimmed to content)"),
