@@ -218,17 +218,14 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
         }
         let (is_sprite, is_mask) = (part.sprite.is_some(), part.mask);
         resp.context_menu(|ui| {
-            if ui.button(tr("Выше")).clicked() {
+            if uare_ui::menu::item(ui, tr("Выше"), "").clicked() {
                 acts.push(RowAction::Reorder(id, -1));
-                ui.close();
             }
-            if ui.button(tr("Ниже")).clicked() {
+            if uare_ui::menu::item(ui, tr("Ниже"), "").clicked() {
                 acts.push(RowAction::Reorder(id, 1));
-                ui.close();
             }
-            if ui.button(tr("Сделать корневым")).clicked() {
+            if uare_ui::menu::item(ui, tr("Сделать корневым"), "").clicked() {
                 acts.push(RowAction::Drop(id, None));
-                ui.close();
             }
             if is_sprite {
                 ui.separator();
@@ -237,9 +234,8 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
                 } else {
                     (tr("Сделать маской"), tr("Слой перестанет рисоваться и будет обрезать вложенные в него слои"))
                 };
-                if ui.button(label).on_hover_text(hint).clicked() {
+                if uare_ui::menu::item(ui, label, "").on_hover_text(hint).clicked() {
                     acts.push(RowAction::Mask(id, !is_mask));
-                    ui.close();
                 }
             }
         });

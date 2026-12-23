@@ -4,8 +4,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-
-pub const UI_SCALES: [f32; 7] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
+use uare_ui::float::Dock;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeKind {
@@ -33,35 +32,18 @@ pub struct Settings {
     pub panels: Panels,
 }
 
-/// Состояние плавающей панели в настройках.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PanelState {
-    pub open: bool,
-    pub size: f32,
-}
-
-impl PanelState {
-    pub fn dock(self) -> uare_ui::float::Dock {
-        uare_ui::float::Dock { open: self.open, size: self.size }
-    }
-
-    pub fn from_dock(d: uare_ui::float::Dock) -> Self {
-        Self { open: d.open, size: d.size.round() }
-    }
-}
-
 /// «Сцена» слева, «Свойства» справа, таймлайн снизу.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Panels {
-    pub left: PanelState,
-    pub right: PanelState,
-    pub bottom: PanelState,
+    pub left: Dock,
+    pub right: Dock,
+    pub bottom: Dock,
 }
 
 impl Default for Panels {
     fn default() -> Self {
-        Self { left: PanelState { open: true, size: 290.0 }, right: PanelState { open: true, size: 420.0 }, bottom: PanelState { open: true, size: 300.0 } }
+        Self { left: Dock::new(290.0), right: Dock::new(420.0), bottom: Dock::new(300.0) }
     }
 }
 
@@ -104,11 +86,8 @@ impl Settings {
     /// Ошибки записи не критичны: настройки просто не сохранятся.
     pub fn save(&self) {
         let Some(p) = path() else { return };
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(p, json);
+            let _ = uare_ui::config::write_atomic(&p, json.as_bytes());
         }
     }
 }

@@ -264,7 +264,6 @@ impl Viewport {
         Affine2::from_translation(c) * Affine2::from_scale(Vec2::splat(self.zoom))
     }
 
-    /// Берёт текстуру из кэша или строит её заново через `build` (пиксели, размер, мир. min, мир. max).
     /// Берёт текстуру из кэша или строит её заново через `build` (картинка эффекта в пространстве
     /// `scale(k)`): премультиплицированные пиксели переводятся в мир делением на `k`.
     fn fx_texture(
@@ -471,9 +470,12 @@ impl Viewport {
         // «Вписать холст» и подсказка «?» — в правом верхнем углу свободной части
         let top = free.top().max(rect.top() + guides::RULER) + 10.0;
         let btn = Rect::from_min_size(egui::pos2(free.right() - 40.0, top), egui::vec2(30.0, 28.0));
-        let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text(tr("Вписать холст (Ctrl+0)"));
-        if home.clicked() {
-            self.fit = true;
+        let buttons = uare_ui::float::fits_view_buttons(free);
+        if buttons {
+            let home = ui.put(btn, egui::Button::image(crate::icons::image(crate::icons::HOME, ui))).on_hover_text(tr("Вписать холст (Ctrl+0)"));
+            if home.clicked() {
+                self.fit = true;
+            }
         }
 
         if let Some(p) = resp.hover_pos().filter(|_| self.pen) {
@@ -495,7 +497,7 @@ impl Viewport {
                 crate::theme::body(),
                 crate::theme::p().viewport_text,
             );
-        } else {
+        } else if buttons {
             let help = Rect::from_min_size(egui::pos2(btn.left() - 36.0, top), egui::vec2(30.0, 28.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(help).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
             uare_ui::controls::help(&mut child, hint);

@@ -415,6 +415,13 @@ impl Document {
         self.selection = id.into_iter().collect();
     }
 
+    /// Выделяет все части; основной и опорной становится последняя в дереве.
+    pub fn select_all(&mut self) {
+        let all: Vec<PartId> = self.project.rig.walk_tree().into_iter().map(|(id, _)| id).collect();
+        self.select_only(all.last().copied());
+        self.selection = all;
+    }
+
     /// Клик по части: без модификаторов — только она; Ctrl — добавить/убрать;
     /// Shift — диапазон от опорной части в порядке дерева слоёв.
     pub fn select_click(&mut self, id: PartId, shift: bool, ctrl: bool) {

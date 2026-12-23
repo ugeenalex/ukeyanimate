@@ -2,6 +2,7 @@
 //! Кадры в интерфейсе нумеруются с 1, внутри — с 0.
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use uare_ui::shortcuts as sc;
 use ukey_core::{Easing, PartId};
 
 use super::fx_panel;
@@ -811,16 +812,16 @@ fn key_menu(ui: &mut egui::Ui, doc: &mut Document, si: usize, menu_key: Option<(
             }
         }
         ui.separator();
-        if menu::row(ui, true, Mark::Space, tr("Копировать"), "Ctrl+C").clicked() {
+        if menu::row(ui, true, Mark::Space, tr("Копировать"), &sc::COPY.label()).clicked() {
             doc.copy_keys();
             ui.close();
         }
     }
-    if menu::row(ui, doc.has_key_clipboard(), Mark::Space, &tf("Вставить на кадр {}", &[&(doc.frame + 1)]), "Ctrl+V").clicked() {
+    if menu::row(ui, doc.has_key_clipboard(), Mark::Space, &tf("Вставить на кадр {}", &[&(doc.frame + 1)]), &sc::PASTE.label()).clicked() {
         doc.paste_keys();
         ui.close();
     }
-    if menu_key.is_some() && menu::row(ui, true, Mark::Space, tr("Удалить"), "Del").clicked() {
+    if menu_key.is_some() && menu::row(ui, true, Mark::Space, tr("Удалить"), &sc::DELETE.label()).clicked() {
         doc.delete_keys();
         ui.close();
     }

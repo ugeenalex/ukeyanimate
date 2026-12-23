@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -116,22 +117,23 @@ impl Project {
     /// Сохраняет проект в `path`. `from_dir` — папка, относительно которой записаны пути сейчас
     /// (папка прежнего файла); при «Сохранить как» в другую папку пути пересчитываются.
     /// Пути внутри новой папки становятся относительными, остальные — абсолютными.
+    /// Если запись не удалась, проект в памяти не меняется.
     pub fn save(&mut self, path: &Path, from_dir: Option<&Path>) -> Result<()> {
         let dir = path.parent().unwrap_or(Path::new("."));
-        for s in self.paths_mut() {
+        let mut out = self.clone();
+        for s in out.paths_mut() {
             let abs = resolve(from_dir, s);
             *s = match abs.strip_prefix(dir) {
                 Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
                 Err(_) => abs.to_string_lossy().into_owned(),
             };
         }
-        for state in &mut self.rig.states {
+        for state in &mut out.rig.states {
             state.compact();
         }
-        self.version = FORMAT_VERSION;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
-        std::fs::rename(&tmp, path)?; // атомарная замена: файл не повредится при сбое
+        out.version = FORMAT_VERSION;
+        write_atomic(path, serde_json::to_string_pretty(&out)?.as_bytes())?;
+        *self = out;
         Ok(())
     }
 }
@@ -143,6 +145,18 @@ pub fn resolve(project_dir: Option<&Path>, sprite: &str) -> PathBuf {
         Some(dir) if p.is_relative() => dir.join(p),
         _ => p.to_path_buf(),
     }
+}
+
+/// Временный файл рядом и переименование: файл не повредится при сбое.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    let result = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all())).and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -171,5 +185,23 @@ mod tests {
         assert_eq!(Path::new(&moved), sprite);
         assert_eq!(resolve(Some(&b), &moved), sprite);
         assert_eq!(p.export_dir.map(PathBuf::from), Some(a.join("out")));
+    }
+
+    /// Неудачное «Сохранить как» не трогает пути: они по-прежнему от старой папки.
+    #[test]
+    fn failed_save_keeps_paths() {
+        let dir = std::env::temp_dir().join(format!("ukey-core-save-{}", std::process::id()));
+        let (old, new) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(new.join("busy.ukey")).unwrap();
+        let mut p = Project::default();
+        let id = p.rig.add_part("x", Some("img/x.png".into()), Default::default(), None);
+        // на месте файла папка — переименование не пройдёт
+        assert!(p.save(&new.join("busy.ukey"), Some(&old)).is_err());
+        assert_eq!(p.rig.parts[id].sprite.as_deref(), Some("img/x.png"));
+        assert_eq!(std::fs::read_dir(&new).unwrap().count(), 1, "no temporary file left");
+        p.save(&new.join("ok.ukey"), Some(&old)).unwrap();
+        assert_eq!(p.rig.parts[id].sprite.as_deref(), Some(old.join("img/x.png").to_str().unwrap()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

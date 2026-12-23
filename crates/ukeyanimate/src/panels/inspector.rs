@@ -602,7 +602,7 @@ pub fn bend_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
                 doc.track(&r);
                 changed |= r.changed();
             }
-            if ui.add_enabled(!before.is_zero(), egui::Button::new(tr("Выпрямить"))).clicked() {
+            if row(ui, "", |ui| ui.add_enabled(!before.is_zero(), egui::Button::new(tr("Выпрямить")))).clicked() {
                 doc.checkpoint();
                 deg = [0.0; ukey_core::MAX_BEND_POINTS - 1];
                 changed = true;
@@ -642,7 +642,7 @@ fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
             let r = row(ui, tr("Пикселизация"), |ui| widgets::px_slider(ui, &mut e.pixelate, 64.0, 0));
             doc.track(&r);
             changed |= r.changed();
-            row(ui, tr("Тон"), |ui| {
+            row(ui, tr("Цвет"), |ui| {
                 let r = uare_ui::color::edit_rgb(ui, &mut e.tint);
                 if r.clicked() {
                     doc.checkpoint();
