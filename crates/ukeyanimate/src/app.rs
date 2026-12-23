@@ -1094,7 +1094,7 @@ impl eframe::App for App {
         egui::Panel::top("menu").frame(bar).show(ui, |ui| self.menu(ui));
         // вкладки видны, если есть что открыть, — и над стартовым экраном тоже
         if self.start.is_none() || self.has_work() {
-            let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(egui::Margin { left: 12, right: 12, top: 2, bottom: 0 });
+            let strip = egui::Frame::new().fill(theme::p().bg).inner_margin(uare_ui::tabs::MARGIN);
             let infos = self.tab_infos();
             // над стартовым экраном ни одна вкладка не подсвечена
             let active = self.start.is_none().then_some(self.active);
