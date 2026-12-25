@@ -383,6 +383,19 @@ impl Rig {
         o.and_then(|o| o.visible).unwrap_or(self.parts[id].visible)
     }
 
+    /// Видна ли часть вместе со всеми предками.
+    pub fn shown(&self, id: PartId, state: Option<&State>) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            let Some(p) = self.parts.get(c) else { return false };
+            if !self.visible_of(c, state) {
+                return false;
+            }
+            cur = p.parent;
+        }
+        true
+    }
+
     pub fn z_of(&self, id: PartId, state: Option<&State>) -> i32 {
         let o = state.and_then(|s| s.overrides.get(id));
         o.and_then(|o| o.z).unwrap_or(self.parts[id].z)
@@ -651,5 +664,15 @@ mod tests {
         r.remove_part(body);
         assert!(r.parts.is_empty());
         assert!(r.states[0].tracks.get(head).is_none());
+    }
+
+    #[test]
+    fn hidden_parent_hides_children() {
+        let mut rig = Rig::default();
+        let parent = rig.add_part("группа", None, Vec2::ZERO, None);
+        let child = rig.add_part("слой", None, Vec2::ZERO, Some(parent));
+        assert!(rig.shown(child, None));
+        rig.parts[parent].visible = false;
+        assert!(rig.visible_of(child, None) && !rig.shown(child, None));
     }
 }

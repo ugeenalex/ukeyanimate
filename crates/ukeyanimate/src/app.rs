@@ -213,14 +213,17 @@ impl App {
             if self.start.is_some() {
                 self.error(tr("Создайте или откройте проект, чтобы импортировать файлы"));
             } else {
-                self.import(&files);
+                if !self.jobs.read_import(files, self.doc.import_base()) {
+                    self.error(tr("Дождитесь окончания текущей операции"));
+                }
             }
         }
     }
 
-    /// Импорт файлов в текущий проект с итогом в строке состояния.
-    fn import(&mut self, paths: &[PathBuf]) {
-        let (n, errors) = self.doc.import_files(paths);
+    /// Прочитанные файлы импорта — в текущий проект с итогом в строке состояния.
+    fn insert_import(&mut self, files: Vec<crate::import::ReadFile>) {
+        let textures = &mut self.textures;
+        let (n, errors) = self.doc.insert_files(files, |key, image| textures.preload(key, image));
         match errors.first() {
             None => self.info(tf("Импортировано частей: {}", &[&n])),
             Some((path, e)) => {
@@ -511,9 +514,13 @@ impl App {
 
     fn handle_job(&mut self, r: JobResult) {
         // диалог запускался из определённой вкладки — результат относится к ней
-        if let Some(i) = self.job_tab.take().and_then(|id| self.tab_index(id)) {
-            if !matches!(r, JobResult::OpenPicked(_) | JobResult::ExportDone(_)) {
-                self.switch_to(i);
+        let origin = self.job_tab.take().map(|id| self.tab_index(id));
+        if !matches!(r, JobResult::OpenPicked(_) | JobResult::ExportDone(_) | JobResult::Failed) {
+            match origin {
+                Some(Some(i)) => self.switch_to(i),
+                // вкладку закрыли, пока файлы читались: в чужой проект результат не кладём
+                Some(None) => return,
+                None => {}
             }
         }
         match r {
@@ -523,7 +530,8 @@ impl App {
                     self.run(after);
                 }
             }
-            JobResult::ImportPicked(paths) if !paths.is_empty() => self.import(&paths),
+            JobResult::ImportRead(files) if !files.is_empty() => self.insert_import(files),
+            JobResult::Failed => self.error(tr("Не удалось выполнить действие")),
             JobResult::MaskPicked(Some(path)) => {
                 if !self.doc.add_mask(&path) {
                     self.error(tr("Не удалось открыть картинку маски"));
@@ -633,7 +641,7 @@ impl App {
         }
 
         if sc::IMPORT.pressed(ctx) && self.start.is_none() {
-            self.jobs.pick_import(self.doc.dir());
+            self.jobs.pick_import(self.doc.dir(), self.doc.import_base());
         }
 
         // одиночные клавиши и буфер — только когда не печатаем в поле ввода
@@ -751,7 +759,7 @@ impl App {
                     }
                     ui.separator();
                     if menu::action(ui, true, tr("Импорт…"), &sc::IMPORT).clicked() {
-                        self.jobs.pick_import(self.doc.dir());
+                        self.jobs.pick_import(self.doc.dir(), self.doc.import_base());
                     }
                     if menu::item(ui, tr("Перезагрузить изображения"), "").on_hover_text(tr("После правки PNG во внешнем редакторе")).clicked()
                     {
@@ -1247,7 +1255,7 @@ impl eframe::App for App {
             self.jobs.pick_mask(self.doc.dir());
         }
         if let Some(TimelineAction::ImportSprites) = t_action {
-            self.jobs.pick_import(self.doc.dir());
+            self.jobs.pick_import(self.doc.dir(), self.doc.import_base());
         }
         if let Some(InspectorAction::ReplaceSprite(id)) = i_action {
             self.jobs.pick_replace(self.doc.dir(), id, self.doc.state);

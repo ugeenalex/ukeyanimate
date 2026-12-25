@@ -1,4 +1,4 @@
-//! Файловые диалоги и экспорт в фоновых потоках.
+//! Файловые диалоги, чтение импорта и экспорт в фоновых потоках.
 //!
 //! Синхронный `rfd::FileDialog` блокирует цикл событий, пока диалог открыт, и GNOME через
 //! несколько секунд показывает «приложение не отвечает». Поэтому диалоги (xdg-portal) и
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use crate::i18n::t_err;
+use crate::import::{read_files, ReadFile};
 use ukey_core::export::ExportOptions;
 use ukey_core::project::EXTENSION;
 use ukey_core::{PartId, Project};
@@ -25,11 +26,14 @@ pub enum After {
 pub enum JobResult {
     OpenPicked(Option<PathBuf>),
     SavePicked(Option<PathBuf>, After),
-    ImportPicked(Vec<PathBuf>),
+    /// Файлы импорта прочитаны; пусто — диалог отменён.
+    ImportRead(Vec<ReadFile>),
     MaskPicked(Option<PathBuf>),
     ReplacePicked { part: PartId, state: Option<usize>, path: Option<PathBuf> },
     ExportFolderPicked(Option<PathBuf>),
     ExportDone(Result<(usize, PathBuf), String>),
+    /// Задание оборвалось паникой.
+    Failed,
 }
 
 pub struct Jobs {
@@ -62,7 +66,9 @@ impl Jobs {
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(job());
+            // паника на битом файле не должна оставить программу «занятой» навсегда
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            let _ = tx.send(done.unwrap_or(JobResult::Failed));
             ctx.request_repaint();
         });
         true
@@ -89,9 +95,15 @@ impl Jobs {
         });
     }
 
-    pub fn pick_import(&mut self, dir: Option<&Path>) {
+    /// `base` — куда класть PNG, созданные при чтении (`Document::import_base`).
+    pub fn pick_import(&mut self, dir: Option<&Path>, base: PathBuf) {
         let d = Self::dialog(dir).add_filter(crate::i18n::tr("Картинки, PSD, SVG"), uare_ui::import::EXTENSIONS);
-        self.spawn(move || JobResult::ImportPicked(d.pick_files().unwrap_or_default()));
+        self.spawn(move || JobResult::ImportRead(read_files(d.pick_files().unwrap_or_default(), &base)));
+    }
+
+    /// Импорт без диалога (файлы брошены на окно); `false` — занято другим заданием.
+    pub fn read_import(&mut self, paths: Vec<PathBuf>, base: PathBuf) -> bool {
+        self.spawn(move || JobResult::ImportRead(read_files(paths, &base)))
     }
 
     pub fn pick_mask(&mut self, dir: Option<&Path>) {

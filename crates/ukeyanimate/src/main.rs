@@ -6,6 +6,7 @@ mod document;
 mod en;
 mod i18n;
 mod icons;
+mod import;
 mod jobs;
 mod panels;
 mod preview;

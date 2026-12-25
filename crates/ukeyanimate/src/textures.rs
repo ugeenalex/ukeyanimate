@@ -41,6 +41,14 @@ impl TextureCache {
         }
     }
 
+    /// Картинка, уже распакованная при импорте: с диска её читать не нужно.
+    pub fn preload(&mut self, key: String, image: image::RgbaImage) {
+        self.loaded.remove(&key);
+        self.silhouettes.remove(&key);
+        self.failed.remove(&key);
+        self.images.insert(key, image);
+    }
+
     pub fn get(&mut self, ctx: &egui::Context, dir: Option<&Path>, key: &str) -> Option<&Tex> {
         if !self.loaded.contains_key(key) {
             if !self.load(dir, key) {

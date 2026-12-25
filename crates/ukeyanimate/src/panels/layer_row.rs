@@ -171,7 +171,10 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     // кнопки справа добавляются после строки и перехватывают её клики
     let mut i = 0;
     let mut c = cell(ui, rect, i, o);
-    if icon_toggle(&mut c, if visible { icons::EYE } else { icons::EYE_OFF }, visible, tr("Видимость")).clicked() {
+    // скрытый родитель прячет и детей: их глаз открыт, но приглушён
+    let hidden_by_parent = visible && !rig.shown(id, doc.current_state());
+    let hint = if hidden_by_parent { tr("Скрыт вместе с родителем") } else { tr("Видимость") };
+    if icon_toggle(&mut c, if visible { icons::EYE } else { icons::EYE_OFF }, visible && !hidden_by_parent, hint).clicked() {
         acts.push(RowAction::Visible(id, !visible));
     }
     i += 1;

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use glam::Vec2;
+use uare_ui::import::ImportError;
 use std::collections::BTreeSet;
 use ukey_core::export::{export_state, frame_file, render_state_frames, sanitize, sheet, state_layout, ExportArea, ExportLayout, ExportOptions, SpriteLib};
 use ukey_core::project::resolve;
@@ -9,9 +10,13 @@ use ukey_core::project::resolve;
 use ukey_core::{History, KeyCopy, PartId, Project, State, Transform};
 
 use crate::i18n::tr;
+use crate::import::{Content, PsdLayer, ReadFile, SPRITES};
 use crate::textures::used_sprites;
 
 pub const MAX_FRAME: u32 = 100_000;
+
+/// Итог импорта: число новых частей и ошибки по файлам.
+pub type Imported = (usize, Vec<(PathBuf, ImportError)>);
 
 /// Какой эффект открыт в панели эффектов (для маркеров во вьюпорте).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -228,48 +233,34 @@ impl Document {
 
     // ---------- части ----------
 
-    /// Папка для PNG, которые создаёт импорт (JPEG, PSD, SVG, буфер обмена): `<проект>/<sub>`,
-    /// а у несохранённого проекта — папка данных программы.
-    fn import_dir(&self, sub: &str) -> PathBuf {
-        let base = self
-            .dir()
+    /// Где лежат папки с PNG, которые создаёт импорт (JPEG, PSD, SVG, буфер обмена): папка
+    /// проекта, а у несохранённого — папка данных программы.
+    pub fn import_base(&self) -> PathBuf {
+        self.dir()
             .map(Path::to_path_buf)
             .or_else(|| uare_ui::import::data_dir("ukeyanimate").map(|d| d.join("imported")))
-            .unwrap_or_else(std::env::temp_dir);
-        base.join(uare_ui::import::file_stem(sub))
+            .unwrap_or_else(std::env::temp_dir)
     }
 
-    /// Импорт файлов (PNG, JPEG, WebP, …, PSD, SVG) одним шагом истории. PNG подключается
-    /// как есть; остальное сохраняется в PNG рядом с проектом. PSD — группа с частями по
-    /// слоям на своих местах относительно холста. Возвращает число частей и ошибки по файлам.
-    pub fn import_files(&mut self, paths: &[PathBuf]) -> (usize, Vec<(PathBuf, uare_ui::import::ImportError)>) {
-        use uare_ui::import::{self, Imported};
+    /// Прочитанные файлы импорта — одним шагом истории: картинка становится частью, PSD —
+    /// группой с частями по слоям на своих местах относительно холста. Картинки уходят в
+    /// `loaded` с ключами спрайтов. Возвращает число частей и ошибки по файлам.
+    pub fn insert_files(&mut self, files: Vec<ReadFile>, mut loaded: impl FnMut(String, image::RgbaImage)) -> Imported {
         self.checkpoint();
         let parent = self.selected;
         let (mut added, mut errors) = (0, Vec::new());
-        for path in paths {
-            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            let result = match import::load(path) {
-                Ok(Imported::Raster(img)) => {
-                    let png = import::extension(path).as_deref() == Some("png");
-                    let file = if png { Ok(path.clone()) } else { import::save_png(&img, &self.import_dir("sprites"), &stem) };
-                    file.map(|f| {
-                        self.add_sprite_part(&stem, &f, img.dimensions(), parent);
-                        1
-                    })
+        for ReadFile { path, stem, content } in files {
+            match content {
+                Ok(Content::Picture(sprite)) => {
+                    self.add_sprite_part(&stem, &sprite.file, sprite.image.dimensions(), parent);
+                    loaded(self.sprite_key(&sprite.file), sprite.image);
+                    added += 1;
                 }
-                Ok(Imported::Svg(data)) => import::rasterize_svg(&data, 1.0)
-                    .and_then(|img| import::save_png(&img, &self.import_dir("sprites"), &stem).map(|f| (img, f)))
-                    .map(|(img, f)| {
-                        self.add_sprite_part(&stem, &f, img.dimensions(), parent);
-                        1
-                    }),
-                Ok(Imported::Layered(doc)) => self.add_psd(&stem, &doc),
-                Err(e) => Err(e),
-            };
-            match result {
-                Ok(n) => added += n,
-                Err(e) => errors.push((path.clone(), e)),
+                Ok(Content::Layered { groups, layers }) => {
+                    added += layers.len();
+                    self.add_psd(&stem, &groups, layers, &mut loaded);
+                }
+                Err(e) => errors.push((path, e)),
             }
         }
         (added, errors)
@@ -278,7 +269,7 @@ impl Document {
     /// Картинка из буфера обмена — PNG в папку импорта и часть с ней.
     pub fn import_clipboard_image(&mut self, img: &image::RgbaImage) -> Result<(), uare_ui::import::ImportError> {
         let name = tr("Вставка");
-        let file = uare_ui::import::save_png(img, &self.import_dir("sprites"), name)?;
+        let file = uare_ui::import::save_png(img, &self.import_base().join(SPRITES), name)?;
         self.checkpoint();
         self.add_sprite_part(name, &file, img.dimensions(), self.selected);
         Ok(())
@@ -316,24 +307,21 @@ impl Document {
 
     /// PSD: группа с именем файла в корне, внутри — группы и слои PSD снизу вверх. Левый
     /// верхний угол PSD совпадает с левым верхним углом холста.
-    fn add_psd(&mut self, stem: &str, doc: &uare_ui::import::Layered) -> Result<usize, uare_ui::import::ImportError> {
+    fn add_psd(&mut self, stem: &str, groups: &[uare_ui::import::Group], layers: Vec<PsdLayer>, loaded: &mut impl FnMut(String, image::RgbaImage)) {
         use std::collections::HashMap;
-        let dir = self.import_dir(stem);
         let root = self.project.rig.add_part(stem, None, Vec2::ZERO, None);
         self.project.rig.parts[root].base.pos = -self.project.canvas.origin;
         // группа PSD создаётся, когда встречается её нижний слой: так она встаёт в дереве на
         // своё место среди соседних слоёв (слои группы в PSD идут подряд)
-        let info: HashMap<u32, &uare_ui::import::Group> = doc.groups.iter().map(|g| (g.id, g)).collect();
-        let mut groups: HashMap<u32, PartId> = HashMap::new();
-        let mut added = 0;
-        for layer in &doc.layers {
-            let file = uare_ui::import::save_png(&layer.image, &dir, &layer.name)?;
+        let info: HashMap<u32, &uare_ui::import::Group> = groups.iter().map(|g| (g.id, g)).collect();
+        let mut made: HashMap<u32, PartId> = HashMap::new();
+        for layer in layers {
             let parent = match layer.group {
-                Some(g) => self.psd_group(g, &info, &mut groups, root),
+                Some(g) => self.psd_group(g, &info, &mut made, root),
                 None => root,
             };
-            let (w, h) = layer.image.dimensions();
-            let id = self.add_sprite_part(&layer.name, &file, (w, h), Some(parent));
+            let (w, h) = layer.sprite.image.dimensions();
+            let id = self.add_sprite_part(&layer.name, &layer.sprite.file, (w, h), Some(parent));
             let part = &mut self.project.rig.parts[id];
             part.base.pos = Vec2::new(layer.left as f32 + w as f32 * 0.5, layer.top as f32 + h as f32 * 0.5);
             part.visible = layer.visible;
@@ -341,10 +329,9 @@ impl Document {
                 part.effect.alpha_on = true;
                 part.effect.alpha = f32::from(layer.opacity) / 255.0;
             }
-            added += 1;
+            loaded(self.sprite_key(&layer.sprite.file), layer.sprite.image);
         }
         self.select_only(Some(root));
-        Ok(added)
     }
 
     /// Путь относительно папки проекта, если файл внутри неё.
@@ -802,12 +789,20 @@ mod import_tests {
         (doc, dir)
     }
 
+    /// Импорт без фонового потока; вторым — ключи картинок, отданных в кэш.
+    fn import(doc: &mut Document, paths: Vec<PathBuf>) -> (Imported, Vec<String>) {
+        let files = crate::import::read_files(paths, &doc.import_base());
+        let mut keys = Vec::new();
+        (doc.insert_files(files, |key, _| keys.push(key)), keys)
+    }
+
     #[test]
     fn psd_becomes_group_with_parts_in_place() {
         let (mut doc, dir) = doc_in_temp("psd");
         let psd = dir.join("hero.psd");
         std::fs::write(&psd, include_bytes!("../tests/data/two_layers.psd")).unwrap();
-        let (n, errors) = doc.import_files(&[psd]);
+        let ((n, errors), keys) = import(&mut doc, vec![psd]);
+        assert_eq!(keys, ["hero/body.png", "hero/head.png"]);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(n, 2);
         let rig = &doc.project.rig;
@@ -835,13 +830,14 @@ mod import_tests {
         std::fs::write(&svg, br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="6"><rect width="8" height="6" fill="#00ff00"/></svg>"##).unwrap();
         let png = dir.join("dot.png");
         image::RgbaImage::new(4, 4).save(&png).unwrap();
-        let (n, errors) = doc.import_files(&[svg, png, dir.join("bad.ai")]);
+        let ((n, errors), keys) = import(&mut doc, vec![svg, png, dir.join("bad.ai")]);
         assert_eq!(n, 2);
         assert_eq!(errors.len(), 1);
         let rig = &doc.project.rig;
         let sprites: Vec<_> = rig.roots.iter().filter_map(|&r| rig.parts[r].sprite.clone()).collect();
         // SVG сохранён PNG в «sprites», PNG подключён как есть
         assert_eq!(sprites, ["sprites/star.png", "dot.png"]);
+        assert_eq!(keys, sprites);
         assert_eq!(rig.parts[rig.roots[0]].pivot, Vec2::new(4.0, 3.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
