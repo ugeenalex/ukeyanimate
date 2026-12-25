@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use glam::Vec2;
-use uare_ui::import::ImportError;
 use std::collections::BTreeSet;
+use uare_ui::import::ImportError;
 use ukey_core::export::{export_state, frame_file, render_state_frames, sanitize, sheet, state_layout, ExportArea, ExportLayout, ExportOptions, SpriteLib};
 use ukey_core::project::resolve;
 
@@ -236,10 +236,7 @@ impl Document {
     /// Где лежат папки с PNG, которые создаёт импорт (JPEG, PSD, SVG, буфер обмена): папка
     /// проекта, а у несохранённого — папка данных программы.
     pub fn import_base(&self) -> PathBuf {
-        self.dir()
-            .map(Path::to_path_buf)
-            .or_else(|| uare_ui::import::data_dir("ukeyanimate").map(|d| d.join("imported")))
-            .unwrap_or_else(std::env::temp_dir)
+        self.dir().map(Path::to_path_buf).or_else(|| uare_ui::import::data_dir("ukeyanimate").map(|d| d.join("imported"))).unwrap_or_else(std::env::temp_dir)
     }
 
     /// Прочитанные файлы импорта — одним шагом истории: картинка становится частью, PSD —

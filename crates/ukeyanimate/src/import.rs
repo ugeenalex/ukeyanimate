@@ -53,9 +53,7 @@ fn read_file(path: &Path, stem: &str, base: &Path) -> Result<Content, ImportErro
     };
     match import::load(path)? {
         // PNG подключается как есть
-        Imported::Raster(image) if import::extension(path).as_deref() == Some("png") => {
-            Ok(Content::Picture(Sprite { file: path.to_path_buf(), image }))
-        }
+        Imported::Raster(image) if import::extension(path).as_deref() == Some("png") => Ok(Content::Picture(Sprite { file: path.to_path_buf(), image })),
         Imported::Raster(image) => save(image, SPRITES, stem).map(Content::Picture),
         Imported::Svg(data) => save(import::rasterize_svg(&data, 1.0)?, SPRITES, stem).map(Content::Picture),
         Imported::Layered(doc) => {

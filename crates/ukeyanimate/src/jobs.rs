@@ -29,7 +29,11 @@ pub enum JobResult {
     /// Файлы импорта прочитаны; пусто — диалог отменён.
     ImportRead(Vec<ReadFile>),
     MaskPicked(Option<PathBuf>),
-    ReplacePicked { part: PartId, state: Option<usize>, path: Option<PathBuf> },
+    ReplacePicked {
+        part: PartId,
+        state: Option<usize>,
+        path: Option<PathBuf>,
+    },
     ExportFolderPicked(Option<PathBuf>),
     ExportDone(Result<(usize, PathBuf), String>),
     /// Задание оборвалось паникой.
