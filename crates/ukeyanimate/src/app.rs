@@ -455,26 +455,27 @@ impl App {
         ];
         let mut tab = usize::from(self.doc.project.export_layout == ExportLayout::Frames);
         let mut preview = std::mem::take(&mut d.preview);
-        let action = uare_ui::export::window(ctx, &tabs, &mut tab, &mut d.dir, uare_ui::export::Dest::Folder, &mut preview, |ui, _| {
-            use uare_ui::export::{setting, setting_switch, setting_wide};
-            let p = &mut self.doc.project;
-            setting_wide(ui, tr("Состояния"), |ui| {
-                let current = match &state_name {
-                    Some(name) => tf("Текущее: {}", &[&name]),
-                    None => tr("Текущее (не выбрано)").to_owned(),
-                };
-                let all = tf("Все ({})", &[&n_states]);
-                widgets::segmented_with(ui, &mut d.all, &[(false, &current, state_name.is_some()), (true, &all, true)]);
+        let action =
+            uare_ui::export::window(ctx, &tabs, &mut tab, &mut d.dir, uare_ui::export::Dest::Folder, &mut preview, uare_ui::export::SETTINGS_W, |ui, _| {
+                use uare_ui::export::{setting, setting_switch, setting_wide};
+                let p = &mut self.doc.project;
+                setting_wide(ui, tr("Состояния"), |ui| {
+                    let current = match &state_name {
+                        Some(name) => tf("Текущее: {}", &[&name]),
+                        None => tr("Текущее (не выбрано)").to_owned(),
+                    };
+                    let all = tf("Все ({})", &[&n_states]);
+                    widgets::segmented_with(ui, &mut d.all, &[(false, &current, state_name.is_some()), (true, &all, true)]);
+                });
+                // «Обрезка» — по рисунку кадров; выкл. — кадры размером с холст
+                let mut crop = !p.export_canvas;
+                if setting_switch(ui, tr("Обрезка"), &mut crop).changed() {
+                    p.export_canvas = !crop;
+                }
+                if crop {
+                    setting(ui, tr("Отступ"), |ui| widgets::int(ui, &mut self.trim_padding, "", " px", 0..=64, uare_ui::widgets::field_w(ui)));
+                }
             });
-            // «Обрезка» — по рисунку кадров; выкл. — кадры размером с холст
-            let mut crop = !p.export_canvas;
-            if setting_switch(ui, tr("Обрезка"), &mut crop).changed() {
-                p.export_canvas = !crop;
-            }
-            if crop {
-                setting(ui, tr("Отступ"), |ui| widgets::int(ui, &mut self.trim_padding, "", " px", 0..=64, uare_ui::widgets::field_w(ui)));
-            }
-        });
         d.preview = preview;
         let layout = if tab == 0 { ExportLayout::SpriteSheet } else { ExportLayout::Frames };
         self.doc.project.export_layout = layout;
