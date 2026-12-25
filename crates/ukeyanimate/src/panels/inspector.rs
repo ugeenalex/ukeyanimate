@@ -614,10 +614,15 @@ pub fn bend_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
 }
 
 fn effects_section(ui: &mut egui::Ui, doc: &mut Document, id: PartId) {
-    widgets::card(
+    // по ключам всего состояния, а не по кадру: иначе карточка раскрывалась бы на ходу воспроизведения
+    let keyed = doc.current_state().and_then(|s| s.tracks.get(id)).is_some_and(|t| !t.fx.is_empty());
+    let applied = keyed || !doc.project.rig.parts[id].effect.is_identity();
+    let scope = (id, doc.state);
+    widgets::card_when(
         ui,
         "sec-fx",
         tr("Эффекты"),
+        (scope, applied),
         |ui| {
             widgets::help(ui, tr("Правка ставит ключ эффекта на текущий кадр. Включаются эффекты в эталоне"));
         },
