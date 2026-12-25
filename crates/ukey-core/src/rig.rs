@@ -340,6 +340,15 @@ impl Rig {
         false
     }
 
+    /// Открепляет слой вместе с закреплёнными предками: иначе он остался бы недоступен.
+    pub fn unlock(&mut self, id: PartId) {
+        let mut cur = Some(id);
+        while let Some(p) = cur.and_then(|c| self.parts.get_mut(c)) {
+            p.locked = false;
+            cur = p.parent;
+        }
+    }
+
     // ---------- вычисление позы ----------
 
     /// Локальная трансформация части. `state = None` — эталон.
@@ -674,5 +683,16 @@ mod tests {
         assert!(rig.shown(child, None));
         rig.parts[parent].visible = false;
         assert!(rig.visible_of(child, None) && !rig.shown(child, None));
+    }
+
+    #[test]
+    fn unlock_frees_child_of_locked_parent() {
+        let mut rig = Rig::default();
+        let parent = rig.add_part("группа", None, Vec2::ZERO, None);
+        let child = rig.add_part("слой", None, Vec2::ZERO, Some(parent));
+        rig.parts[parent].locked = true;
+        assert!(rig.locked_of(child) && !rig.parts[child].locked);
+        rig.unlock(child);
+        assert!(!rig.locked_of(child) && !rig.parts[parent].locked);
     }
 }

@@ -15,6 +15,8 @@ pub enum RowAction {
     Click(PartId),
     Visible(PartId, bool),
     Lock(PartId, bool),
+    /// Открепить слой вместе с закреплёнными предками.
+    Unlock(PartId),
     Color(PartId, [u8; 3]),
     /// Привязать к части (`Some`) или вынести в корень (`None`).
     Drop(PartId, Option<PartId>),
@@ -98,7 +100,7 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     let rig = &doc.project.rig;
     let part = &rig.parts[id];
     let visible = rig.visible_of(id, doc.current_state());
-    let locked = part.locked;
+    let locked = rig.locked_of(id);
     let selected = doc.is_selected(id);
     let primary = doc.selected == Some(id);
     let [r, g, b] = rig.color_of(id);
@@ -180,9 +182,15 @@ pub fn row(ui: &mut Ui, doc: &Document, id: PartId, depth: usize, height: f32, o
     i += 1;
     if o.lock {
         let mut c = cell(ui, rect, i, o);
-        if icon_toggle(&mut c, if locked { icons::LOCK } else { icons::LOCK_OPEN }, locked, tr("Закрепить: нельзя выбрать и двигать во вьюпорте")).clicked()
-        {
-            acts.push(RowAction::Lock(id, !locked));
+        // замок родителя действует и на детей: у них он приглушён
+        let inherited = locked && !part.locked;
+        let hint = if inherited {
+            tr("Открепить вместе с родителем")
+        } else {
+            tr("Закрепить: нельзя выбрать и двигать во вьюпорте")
+        };
+        if icon_toggle(&mut c, if locked { icons::LOCK } else { icons::LOCK_OPEN }, part.locked, hint).clicked() {
+            acts.push(if locked { RowAction::Unlock(id) } else { RowAction::Lock(id, true) });
         }
         i += 1;
     }
@@ -268,6 +276,10 @@ pub fn apply(ui: &Ui, doc: &mut Document, acts: Vec<RowAction>) {
             RowAction::Lock(id, v) => {
                 cp(doc);
                 doc.project.rig.parts[id].locked = v;
+            }
+            RowAction::Unlock(id) => {
+                cp(doc);
+                doc.project.rig.unlock(id);
             }
             RowAction::Color(id, c) => {
                 cp(doc);

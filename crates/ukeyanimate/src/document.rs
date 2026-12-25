@@ -640,7 +640,7 @@ impl Document {
     /// Часть, у которой сейчас расставляются точки изгиба.
     pub fn bend_editing(&self) -> Option<PartId> {
         let id = self.selected.filter(|_| self.bend_edit && self.state.is_none() && self.selection.len() == 1)?;
-        self.project.rig.parts.get(id).filter(|p| p.sprite.is_some() && !p.locked).map(|_| id)
+        self.project.rig.parts.get(id).filter(|p| p.sprite.is_some() && !self.project.rig.locked_of(id)).map(|_| id)
     }
 
     /// Смена точки вращения без визуального сдвига части.

@@ -564,8 +564,12 @@ impl Viewport {
             doc.bend_edit = false;
         }
         let posing = || {
-            doc.selected
-                .filter(|id| doc.state.is_some() && doc.selection.len() == 1 && doc.project.rig.parts.get(*id).is_some_and(|p| p.bendable() && !p.locked))
+            doc.selected.filter(|id| {
+                doc.state.is_some()
+                    && doc.selection.len() == 1
+                    && !doc.project.rig.locked_of(*id)
+                    && doc.project.rig.parts.get(*id).is_some_and(|p| p.bendable())
+            })
         };
         // в эталоне вне расстановки цепочка только показывается
         let shown = || doc.selected.filter(|id| doc.selection.len() == 1 && doc.project.rig.parts.get(*id).is_some_and(|p| p.bendable()));

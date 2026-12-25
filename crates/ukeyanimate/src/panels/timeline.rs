@@ -524,7 +524,7 @@ impl Timeline {
                 }
             }
 
-            if doc.project.rig.parts[*id].locked {
+            if doc.project.rig.locked_of(*id) {
                 painter.rect_filled(rr, 0.0, Color32::from_black_alpha(if theme::is_light() { 20 } else { 50 }));
             }
         }

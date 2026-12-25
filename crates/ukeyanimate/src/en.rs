@@ -125,6 +125,7 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("Сбросить в центр изображения", "Reset to the image center"),
     ("Видимость", "Visible"),
     ("Скрыт вместе с родителем", "Hidden with its parent"),
+    ("Открепить вместе с родителем", "Unlock together with its parent"),
     ("Дождитесь окончания текущей операции", "Wait for the current operation to finish"),
     ("Не удалось выполнить действие", "Action failed"),
     ("Z-index", "Z-index"),
